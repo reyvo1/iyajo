@@ -440,11 +440,11 @@ switch ($action) {
                 if(!$clientTx){
                     if(array_key_exists('totalAmount',$bData) && !moneyMatches($requestedTotalAmount,$oldTotalAmount,0.01)){
                         http_response_code(409);
-                        throw new RuntimeException('Total booking tidak boleh diubah melalui edit detail biasa. Gunakan transaksi biaya/refund atau koreksi audit.');
+                        throw new DomainException('Total booking tidak boleh diubah melalui edit detail biasa. Gunakan transaksi biaya/refund atau koreksi audit.',409);
                     }
                     if(array_key_exists('extras',$bData) && $canonicalExtras($requestedExtras)!==$canonicalExtras($oldExtras)){
                         http_response_code(409);
-                        throw new RuntimeException('Daftar layanan booking tidak boleh diubah tanpa transaksi biaya yang sesuai.');
+                        throw new DomainException('Daftar layanan booking tidak boleh diubah tanpa transaksi biaya yang sesuai.',409);
                     }
                 }else{
                     if(!is_array($clientTx)){
@@ -465,7 +465,7 @@ switch ($action) {
                     $expectedTotalAmount=round($oldTotalAmount+$semanticAmount,2);
                     if(!moneyMatches($requestedTotalAmount,$expectedTotalAmount,0.01)){
                         http_response_code(409);
-                        throw new RuntimeException('Total booking harus bertambah tepat sebesar transaksi biaya: Rp '.number_format($semanticAmount,0,',','.').'.');
+                        throw new DomainException('Total booking harus bertambah tepat sebesar transaksi biaya: Rp '.number_format($semanticAmount,0,',','.').'.',409);
                     }
                     if($semanticAction==='extra'){
                         $newExtraId=trim((string)($clientTx['bookingExtraId'] ?? ''));
@@ -477,12 +477,12 @@ switch ($action) {
                         $newById=[];foreach($requestedExtras as $extraRow){$extraId=(string)($extraRow['id']??'');if($extraId!=='')$newById[$extraId]=$extraRow;}
                         if(isset($oldById[$newExtraId]) || !isset($newById[$newExtraId]) || count($newById)!==count($oldById)+1){
                             http_response_code(409);
-                            throw new RuntimeException('Transaksi extra harus menambahkan tepat satu layanan baru dan tidak boleh menimpa layanan lama.');
+                            throw new DomainException('Transaksi extra harus menambahkan tepat satu layanan baru dan tidak boleh menimpa layanan lama.',409);
                         }
                         foreach($oldById as $extraId=>$oldExtraRow){
                             if(!isset($newById[$extraId]) || $canonicalExtras([$newById[$extraId]])!==$canonicalExtras([$oldExtraRow])){
                                 http_response_code(409);
-                                throw new RuntimeException('Layanan lama tidak boleh diubah saat menambahkan pembayaran extra baru.');
+                                throw new DomainException('Layanan lama tidak boleh diubah saat menambahkan pembayaran extra baru.',409);
                             }
                         }
                         $newExtra=$newById[$newExtraId];
@@ -491,15 +491,15 @@ switch ($action) {
                             : round(max(0,(float)($newExtra['price']??0))*max(1,(int)($newExtra['qty']??1)),2);
                         if(!moneyMatches($newExtraAmount,$semanticAmount,0.01)){
                             http_response_code(409);
-                            throw new RuntimeException('Nilai layanan extra harus sama dengan nominal transaksi booking.');
+                            throw new DomainException('Nilai layanan extra harus sama dengan nominal transaksi booking.',409);
                         }
                     }elseif(array_key_exists('extras',$bData) && $canonicalExtras($requestedExtras)!==$canonicalExtras($oldExtras)){
                         http_response_code(409);
-                        throw new RuntimeException('Daftar layanan hanya boleh berubah pada transaksi extra.');
+                        throw new DomainException('Daftar layanan hanya boleh berubah pada transaksi extra.',409);
                     }
                     if($semanticAction==='extension' && strtotime($effectiveEndAt)<=strtotime((string)$oldStayWindow['endAt'])){
                         http_response_code(409);
-                        throw new RuntimeException('Biaya perpanjangan wajib disertai waktu checkout yang lebih lambat.');
+                        throw new DomainException('Biaya perpanjangan wajib disertai waktu checkout yang lebih lambat.',409);
                     }
 
                     $semanticTax=resolveBookingChargeTaxPolicy(
