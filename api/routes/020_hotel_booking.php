@@ -77,7 +77,7 @@ switch ($action) {
             if(!hasCapability($loggedInStaff,'manage_stay_access',['admin','manager','receptionist']))throw new DomainException('Peran ini tidak berhak menetapkan harga nego.',403);
             if($method==='GET'){
                 $q=$pdo->prepare('SELECT * FROM bookings WHERE id=? LIMIT 1');$q->execute([$id]);$booking=$q->fetch(PDO::FETCH_ASSOC);
-                if(!$booking)throw new RuntimeException('Booking tidak ditemukan.');
+                if(!$booking)throw new DomainException('Booking tidak ditemukan.',409);
                 $quote=tamasyaBookingNegotiationQuote($pdo,$booking);$preview=null;
                 if(isset($_GET['finalTotal'])){
                     if(!is_numeric($_GET['finalTotal']))throw new InvalidArgumentException('Harga final tidak valid.');
@@ -356,7 +356,7 @@ switch ($action) {
                 $oldLifecycleStatus = strtolower((string)($oldBooking['status'] ?? ''));
                 if (!in_array($oldLifecycleStatus, ['reserved','active'], true)) {
                     http_response_code(409);
-                    throw new RuntimeException('Hanya reservasi menunggu check-in atau booking aktif yang boleh diperbarui. Booking selesai/batal harus dikoreksi melalui workflow audit.');
+                    throw new DomainException('Hanya reservasi menunggu check-in atau booking aktif yang boleh diperbarui. Booking selesai/batal harus dikoreksi melalui workflow audit.',409);
                 }
                 $editCheckinTime='14:00:00';
                 $editCheckoutTime='12:00:00';
@@ -391,7 +391,7 @@ switch ($action) {
                 $ledgerBeforeUpdate=bookingLedgerTotals($pdo,$id);
                 if($effectiveTotal+0.01<$ledgerBeforeUpdate['net']){
                     http_response_code(409);
-                    throw new RuntimeException('Total booking tidak boleh lebih kecil dari penerimaan bersih yang sudah masuk. Proses refund/penyesuaian terlebih dahulu.');
+                    throw new DomainException('Total booking tidak boleh lebih kecil dari penerimaan bersih yang sudah masuk. Proses refund/penyesuaian terlebih dahulu.',409);
                 }
 
                 $oldRoomNumber = (string)($oldBooking['roomNumber'] ?? '');
@@ -399,21 +399,21 @@ switch ($action) {
                 $roomTransfer = $newRoomNumber !== '' && $newRoomNumber !== $oldRoomNumber;
                 if($isDedicatedRoomTransfer){
                     if($oldLifecycleStatus!=='active'){
-                        http_response_code(409);
-                        throw new RuntimeException('Endpoint pindah kamar aktif hanya untuk tamu yang sudah check-in. Reservasi mendatang dipindahkan melalui edit reservasi.');
-                    }
+                                        http_response_code(409);
+                                        throw new DomainException('Endpoint pindah kamar aktif hanya untuk tamu yang sudah check-in. Reservasi mendatang dipindahkan melalui edit reservasi.',409);
+                                    }
                     if(!$roomTransfer){
                         http_response_code(409);
-                        throw new RuntimeException('Kamar tujuan harus berbeda dari kamar aktif saat ini.');
+                        throw new DomainException('Kamar tujuan harus berbeda dari kamar aktif saat ini.',409);
                     }
                     $expectedVersion=(int)($transferContext['expectedVersion'] ?? 0);
                     if($expectedVersion<=0 || (int)($oldBooking['version'] ?? 0)!==$expectedVersion){
                         http_response_code(409);
-                        throw new RuntimeException('Data booking sudah berubah sejak form pindah kamar dibuka. Muat ulang data kamar lalu ulangi agar tidak menimpa perubahan user lain.');
+                        throw new DomainException('Data booking sudah berubah sejak form pindah kamar dibuka. Muat ulang data kamar lalu ulangi agar tidak menimpa perubahan user lain.',409);
                     }
                 } elseif($roomTransfer && $oldLifecycleStatus==='active') {
                     http_response_code(409);
-                    throw new RuntimeException('Pindah kamar booking aktif tidak boleh melalui edit booking generik. Gunakan command /api/room-transfers/{bookingId}.');
+                    throw new DomainException('Pindah kamar booking aktif tidak boleh melalui edit booking generik. Gunakan command /api/room-transfers/{bookingId}.',409);
                 }
                 $targetRoom = null;
                 $sourceRoom = null;
