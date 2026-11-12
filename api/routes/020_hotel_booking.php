@@ -1143,7 +1143,7 @@ switch ($action) {
                 $roomEntityId = (string)($roomRecord['id'] ?? '');
                 if ($roomNum === '' || $roomEntityId === '') {
                     http_response_code(404);
-                    throw new RuntimeException('Kamar tidak ditemukan.');
+                    throw new DomainException('Kamar tidak ditemukan.',409);
                 }
 
                 $stmtB = $pdo->prepare("SELECT id,status,checkIn,checkOut FROM bookings WHERE roomNumber = ? AND status IN ('reserved','active') LIMIT 1 FOR UPDATE");
@@ -1151,32 +1151,32 @@ switch ($action) {
                 $blockingBooking = $stmtB->fetch(PDO::FETCH_ASSOC);
                 if ($blockingBooking) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar tidak dapat dihapus karena masih mempunyai reservasi menunggu atau booking aktif.');
+                    throw new DomainException('Kamar tidak dapat dihapus karena masih mempunyai reservasi menunggu atau booking aktif.',409);
                 }
                 $stmtAccess = $pdo->prepare("SELECT * FROM room_access_control WHERE room_number=? LIMIT 1 FOR UPDATE");
                 $stmtAccess->execute([$roomNum]);
                 $roomAccessBeforeDelete = $stmtAccess->fetch(PDO::FETCH_ASSOC) ?: null;
                 if ($roomAccessBeforeDelete && (!empty($roomAccessBeforeDelete['current_booking_id']) || in_array((string)($roomAccessBeforeDelete['physical_key_status'] ?? 'secured'), ['issued','missing','override'], true))) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai penugasan booking atau status kunci yang belum aman.');
+                    throw new DomainException('Kamar masih mempunyai penugasan booking atau status kunci yang belum aman.',409);
                 }
                 $stmtPendingRoomOps = $pdo->prepare("SELECT 1 FROM housekeeping_tasks WHERE room_number=? AND status NOT IN ('ready','completed') LIMIT 1 FOR UPDATE");
                 $stmtPendingRoomOps->execute([$roomNum]);
                 if ($stmtPendingRoomOps->fetchColumn()) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai tugas housekeeping terbuka. Selesaikan atau batalkan tugas terlebih dahulu.');
+                    throw new DomainException('Kamar masih mempunyai tugas housekeeping terbuka. Selesaikan atau batalkan tugas terlebih dahulu.',409);
                 }
                 $stmtPendingMaintenance=$pdo->prepare("SELECT 1 FROM maintenance_tickets WHERE asset_ref IN (?,?) AND status NOT IN ('completed','cancelled') LIMIT 1 FOR UPDATE");
                 $stmtPendingMaintenance->execute([$roomNum,'room:'.$roomNum]);
                 if($stmtPendingMaintenance->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai tiket maintenance aktif. Selesaikan atau batalkan tiket sebelum menghapus kamar.');
+                    throw new DomainException('Kamar masih mempunyai tiket maintenance aktif. Selesaikan atau batalkan tiket sebelum menghapus kamar.',409);
                 }
                 $stmtPendingCustody=$pdo->prepare("SELECT 1 FROM lost_found_items WHERE room_number=? AND custody_status IN ('found','secured','guest_notified') LIMIT 1 FOR UPDATE");
                 $stmtPendingCustody->execute([$roomNum]);
                 if($stmtPendingCustody->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai custody Lost & Found terbuka. Selesaikan custody sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai custody Lost & Found terbuka. Selesaikan custody sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingReview=$pdo->prepare("SELECT 1 FROM maintenance_cancellation_reviews WHERE room_number=? AND status='open' LIMIT 1 FOR UPDATE");
                 $stmtPendingReview->execute([$roomNum]);
