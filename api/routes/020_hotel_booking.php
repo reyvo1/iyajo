@@ -532,7 +532,7 @@ switch ($action) {
 
                 if (array_key_exists('status',$bData) && (string)$bData['status'] !== (string)$oldBooking['status']) {
                     http_response_code(409);
-                    throw new RuntimeException('Perubahan status booking wajib melalui endpoint status khusus agar pembayaran, kunci, housekeeping, audit, dan sinkronisasi diproses bersama.');
+                    throw new DomainException('Perubahan status booking wajib melalui endpoint status khusus agar pembayaran, kunci, housekeeping, audit, dan sinkronisasi diproses bersama.',409);
                 }
 
                 // Kunci kamar sumber dan kamar efektif dalam transaksi yang sama. Pemeriksaan
@@ -542,7 +542,7 @@ switch ($action) {
                     $stmtSourceRoom = $pdo->prepare("SELECT * FROM rooms WHERE number = ? LIMIT 1 FOR UPDATE");
                     $stmtSourceRoom->execute([$oldRoomNumber]);
                     $sourceRoom = $stmtSourceRoom->fetch();
-                    if (!$sourceRoom) throw new RuntimeException('Kamar asal booking tidak ditemukan.');
+                    if (!$sourceRoom) throw new DomainException('Kamar asal booking tidak ditemukan.',409);
                 }
 
                 if ($newRoomNumber === '') {
@@ -556,14 +556,14 @@ switch ($action) {
                 } else {
                     $targetRoom = $sourceRoom;
                 }
-                if (!$targetRoom) throw new RuntimeException('Kamar tujuan tidak ditemukan.');
+                if (!$targetRoom) throw new DomainException('Kamar tujuan tidak ditemukan.',409);
 
                 $targetBlockers=getRoomOperationalBlockers($pdo,$newRoomNumber,true);
                 if($oldLifecycleStatus==='active' && $roomTransfer){
                     // Perpindahan tamu fisik membutuhkan kamar yang benar-benar siap sekarang.
                     if(tamasyaDeriveRoomOperationalStatus($targetBlockers)!=='available'){
                         http_response_code(409);
-                        throw new RuntimeException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers) ?: 'Kamar tujuan belum siap untuk perpindahan tamu aktif.');
+                        throw new DomainException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers) ?: 'Kamar tujuan belum siap untuk perpindahan tamu aktif.',409);
                     }
                 }else{
                     // Reservasi/edit masa depan mengabaikan occupancy/HK saat ini dan hanya
@@ -571,7 +571,7 @@ switch ($action) {
                     $reservationBlockers=tamasyaReservationInventoryBlockers($targetBlockers);
                     if($reservationBlockers){
                         http_response_code(409);
-                        throw new RuntimeException('Kamar tujuan belum dapat menerima reservasi. '.roomOperationalBlockerMessage($newRoomNumber,$reservationBlockers));
+                        throw new DomainException('Kamar tujuan belum dapat menerima reservasi. '.roomOperationalBlockerMessage($newRoomNumber,$reservationBlockers),409);
                     }
                 }
 
