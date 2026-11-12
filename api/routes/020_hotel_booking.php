@@ -1182,44 +1182,44 @@ switch ($action) {
                 $stmtPendingReview->execute([$roomNum]);
                 if($stmtPendingReview->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai review pembatalan maintenance terbuka.');
+                    throw new DomainException('Kamar masih mempunyai review pembatalan maintenance terbuka.',409);
                 }
                 $stmtPendingGuestService=$pdo->prepare("SELECT 1 FROM guest_service_requests WHERE room_number=? AND status IN ('open','assigned','in_progress') LIMIT 1 FOR UPDATE");
                 $stmtPendingGuestService->execute([$roomNum]);
                 if($stmtPendingGuestService->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai permintaan tamu aktif. Selesaikan atau pindahkan konteks permintaan sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai permintaan tamu aktif. Selesaikan atau pindahkan konteks permintaan sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingIncident=$pdo->prepare("SELECT 1 FROM operational_incidents WHERE room_number=? AND status IN ('open','in_progress') LIMIT 1 FOR UPDATE");
                 $stmtPendingIncident->execute([$roomNum]);
                 if($stmtPendingIncident->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai security/safety/occupancy incident terbuka. Selesaikan incident sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai security/safety/occupancy incident terbuka. Selesaikan incident sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingHold=$pdo->prepare("SELECT 1 FROM room_operational_holds WHERE room_number=? AND status='open' LIMIT 1 FOR UPDATE");
                 $stmtPendingHold->execute([$roomNum]);
                 if($stmtPendingHold->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai operational hold terbuka.');
+                    throw new DomainException('Kamar masih mempunyai operational hold terbuka.',409);
                 }
                 $stmtPendingAlert=$pdo->prepare("SELECT 1 FROM system_alerts WHERE acknowledged_at IS NULL AND source IN (?,?,?,?,?) LIMIT 1 FOR UPDATE");
                 $stmtPendingAlert->execute(['lost-found:'.$roomNum,'lost-found-custody:'.$roomNum,'room-damage:'.$roomNum,'maintenance-cancelled:'.$roomNum,'key-missing:'.$roomNum]);
                 if($stmtPendingAlert->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai alert operasional yang belum diselesaikan. Akui/tuntaskan alert sebelum menghapus kamar.');
+                    throw new DomainException('Kamar masih mempunyai alert operasional yang belum diselesaikan. Akui/tuntaskan alert sebelum menghapus kamar.',409);
                 }
                 $stmtPendingSmartLock = $pdo->prepare("SELECT 1 FROM smart_lock_jobs WHERE room_number=? AND status NOT IN ('completed','cancelled') LIMIT 1 FOR UPDATE");
                 $stmtPendingSmartLock->execute([$roomNum]);
                 if ($stmtPendingSmartLock->fetchColumn()) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai pekerjaan smart-lock tertunda.');
+                    throw new DomainException('Kamar masih mempunyai pekerjaan smart-lock tertunda.',409);
                 }
                 // R3 canonical readiness also covers structured Night Audit blockers and
                 // future blocker classes; room deletion must not maintain a parallel list.
                 $deleteCanonicalBlockers=getRoomOperationalBlockers($pdo,$roomNum,true);
                 if($deleteCanonicalBlockers){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai blocker operasional canonical: '.roomOperationalBlockerMessage($roomNum,$deleteCanonicalBlockers).'.');
+                    throw new DomainException('Kamar masih mempunyai blocker operasional canonical: '.roomOperationalBlockerMessage($roomNum,$deleteCanonicalBlockers).'.',409);
                 }
 
                 $roomBeforeDelete = array_merge(is_array($roomRecord) ? $roomRecord : ['id'=>$roomEntityId,'number'=>$roomNum], is_array($roomAccessBeforeDelete) ? ['access'=>$roomAccessBeforeDelete] : []);
