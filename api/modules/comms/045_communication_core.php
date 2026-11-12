@@ -400,7 +400,7 @@ function tamasyaCommunicationProcessOutbox(PDO $pdo,int $limit=20,array $actor=[
 
 function tamasyaCommunicationCreateBindingCode(PDO $pdo,string $channelId,string $staffId,string $createdBy): array {
     $channel=tamasyaCommunicationGetChannel($pdo,$channelId,false);
-    if(!$channel||empty($channel['enabled'])||empty($channel['inbound_enabled']))throw new RuntimeException('Channel inbound belum aktif.');
+    if(!$channel||empty($channel['enabled'])||empty($channel['inbound_enabled']))throw new DomainException('Channel inbound belum aktif.');
     $adapter=tamasyaCommunicationAdapter((string)$channel['provider_key']);
     if(!$adapter||empty($adapter->capabilities()['inboundWebhook']))throw new RuntimeException('Adapter tidak mendukung binding melalui webhook.');
     $stmt=$pdo->prepare("SELECT id,name,status FROM staff WHERE id=? LIMIT 1");$stmt->execute([$staffId]);$staff=$stmt->fetch(PDO::FETCH_ASSOC);

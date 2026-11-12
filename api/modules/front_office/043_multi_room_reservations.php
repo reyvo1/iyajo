@@ -274,7 +274,7 @@ function tamasyaMultiRoomCheckIn(PDO $pdo,array $actor,string $groupId,string $b
 function tamasyaMultiRoomAssertCancellation(PDO $pdo,string $bookingId): void {
     if(!tamasyaGrowthModuleEnabled('group')||!tamasyaEnterpriseModuleEnabled('folio')||!tamasyaEnterpriseSchemaReady($pdo))return;
     $issued=tamasyaEnterpriseFetch($pdo,"SELECT i.id FROM growth_folio_invoices i JOIN growth_folio_charge_allocations a ON a.folio_id=i.folio_id JOIN growth_group_booking_links l ON l.booking_id=a.booking_id WHERE a.booking_id=? AND i.status='issued' LIMIT 1 FOR UPDATE",[$bookingId]);
-    if($issued)throw new RuntimeException('Void/koreksi invoice folio melalui Keuangan sebelum membatalkan kamar grup. Transaksi belum diubah.');
+    if($issued)throw new DomainException('Void/koreksi invoice folio melalui Keuangan sebelum membatalkan kamar grup. Transaksi belum diubah.');
 }
 
 function tamasyaCanonicalReservedCheckInInTransaction(PDO $pdo,array $actor,array $booking,string $source): void {
