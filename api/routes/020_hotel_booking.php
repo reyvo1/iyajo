@@ -587,22 +587,22 @@ switch ($action) {
                 $activeStayWindowChanged=$oldLifecycleStatus==='active' && ($oldStartTs!==$newStartTs || $oldEndTs!==$newEndTs);
                 if($oldLifecycleStatus==='active' && $oldStartTs!==$newStartTs){
                     http_response_code(409);
-                    throw new RuntimeException('Waktu mulai booking aktif tidak boleh diubah melalui edit biasa. Gunakan koreksi audit agar histori check-in tetap konsisten.');
+                    throw new DomainException('Waktu mulai booking aktif tidak boleh diubah melalui edit biasa. Gunakan koreksi audit agar histori check-in tetap konsisten.',409);
                 }
                 if($oldLifecycleStatus==='active' && $oldEndTs!==false && $newEndTs!==false && $newEndTs<$oldEndTs){
                     http_response_code(409);
-                    throw new RuntimeException('Masa inap booking aktif tidak boleh dipersingkat melalui edit biasa. Gunakan checkout/koreksi audit sesuai kejadian sebenarnya.');
+                    throw new DomainException('Masa inap booking aktif tidak boleh dipersingkat melalui edit biasa. Gunakan checkout/koreksi audit sesuai kejadian sebenarnya.',409);
                 }
                 if($roomTransfer && $activeStayWindowChanged){
                     http_response_code(409);
-                    throw new RuntimeException('Pindah kamar aktif dan perubahan masa inap harus dilakukan sebagai dua operasi terpisah agar okupansi, folio, dan akses kamar tetap konsisten.');
+                    throw new DomainException('Pindah kamar aktif dan perubahan masa inap harus dilakukan sebagai dua operasi terpisah agar okupansi, folio, dan akses kamar tetap konsisten.',409);
                 }
                 if($oldLifecycleStatus==='active' && !$roomTransfer && $oldEndTs!==$newEndTs){
                     $newCheckoutDueAt=trim((string)($effectiveStayWindow['checkoutDueAt']??''));
                     $accessMode=strtolower(trim((string)($oldBooking['accessMode']??'')));
                     if($newCheckoutDueAt==='' && in_array($accessMode,['smart','hybrid'],true) && strtolower((string)($oldBooking['keyControlStatus']??''))==='issued') {
                         http_response_code(409);
-                        throw new RuntimeException('Booking aktif dengan smart-lock tidak boleh menjadi open-ended tanpa masa berlaku akses yang pasti.');
+                        throw new DomainException('Booking aktif dengan smart-lock tidak boleh menjadi open-ended tanpa masa berlaku akses yang pasti.',409);
                     }
                     if($newCheckoutDueAt!=='') {
                         $deferredStayWindowSmartLockJobId=tamasyaR3QueueSmartLockValidityRefresh($pdo,$loggedInStaff,$oldBooking,$newCheckoutDueAt,'web-booking-edit');
@@ -618,7 +618,7 @@ switch ($action) {
                 if($hasTransferFinanceIntent){
                     if($clientTx){
                         http_response_code(409);
-                        throw new RuntimeException('Pindah kamar FINAL5B tidak menerima transaksi kas bersamaan dengan penyesuaian tarif. Biaya pindah masuk folio dan dibayar melalui pembayaran booking/checkout.');
+                        throw new DomainException('Pindah kamar FINAL5B tidak menerima transaksi kas bersamaan dengan penyesuaian tarif. Biaya pindah masuk folio dan dibayar melalui pembayaran booking/checkout.',409);
                     }
                     $serverTransferFinance=tamasyaBuildRoomTransferFinancialPlan(
                         $pdo,$oldBooking,$sourceRoom,$targetRoom,
