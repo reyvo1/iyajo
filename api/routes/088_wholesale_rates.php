@@ -152,6 +152,14 @@ try {
             echo tamasyaJsonEncode(['success' => false, 'error' => 'Minimal satu harga per tanggal wajib diisi.']);
             return;
         }
+        // FIN-13: include_tax=0 (harga belum termasuk PBJT) tidak boleh disimpan
+        // karena engine harga akan menghitungnya sebagai pajak-inklusif sehingga
+        // pendapatan tercatat terlalu rendah. Harga paket wajib sudah termasuk pajak.
+        if ((int)($input['includeTax'] ?? 1) !== 1) {
+            http_response_code(422);
+            echo tamasyaJsonEncode(['success' => false, 'error' => 'Paket wholesale hanya menerima harga yang sudah termasuk pajak (include_tax=1). Paket tanpa pajak belum didukung engine harga.']);
+            return;
+        }
         $planId = trim((string)($input['planId'] ?? ''));
         if ($planId === '') { $planId = generateServerId('wsp'); }
         $pdo->beginTransaction();

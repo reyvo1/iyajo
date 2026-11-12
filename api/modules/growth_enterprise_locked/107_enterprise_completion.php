@@ -461,6 +461,14 @@ function tamasyaEnterpriseRedeemVoucher(PDO $pdo,string $voucherId,string $booki
     $link=tamasyaEnterpriseFetch($pdo,"SELECT * FROM growth_guest_booking_links WHERE booking_id=? FOR UPDATE",[$bookingId]);if(!$link||(string)$link['guest_profile_id']!==(string)$v['guest_profile_id'])throw new RuntimeException('Voucher bukan milik guest profile booking ini.');
     $b=tamasyaEnterpriseFetch($pdo,"SELECT id,totalAmount,discountAmount,status FROM bookings WHERE id=? FOR UPDATE",[$bookingId]);if(!$b||!in_array((string)$b['status'],['reserved','active','completed'],true))throw new RuntimeException('Booking tidak eligible untuk redeem voucher.');$total=max(0,(float)$b['totalAmount']);if($total<(float)$v['min_spend'])throw new RuntimeException('Minimum spend voucher belum terpenuhi.');
     $expected=$v['value_type']==='amount'?min($total,(float)$v['value_amount']):($v['value_type']==='percent'?round($total*(float)$v['value_amount']/100,2):0.0);
+    // FIN-24: satu diskon booking tidak boleh menjadi "bukti" beberapa voucher.
+    // Jumlahkan voucher lain yang sudah ditebus ke booking yang sama; bila
+    // total kumulatif melewati discountAmount, voucher ini ditolak.
+    if($v['value_type']!=='benefit'){
+        $otherRedeemed=tamasyaEnterpriseFetch($pdo,"SELECT COALESCE(SUM(COALESCE(redemption_value,0)),0) AS already FROM growth_loyalty_vouchers WHERE status='redeemed' AND redeemed_booking_id=? AND id<>?",[$bookingId,$voucherId]);
+        $alreadyRedeemed=(float)($otherRedeemed['already']??0);
+        if($alreadyRedeemed+$expected>(float)$b['discountAmount']+0.01)throw new RuntimeException('Total voucher yang sudah/redakan ditebus ke booking ini melebihi diskon booking. Batalkan voucher lain dahulu atau kurangi nilai voucher ini.');
+    }
     if($v['value_type']!=='benefit'&&(float)$b['discountAmount']+0.01<$expected)throw new RuntimeException('Diskon canonical booking belum mencerminkan nilai voucher. Terapkan diskon melalui workflow booking dahulu, lalu redeem voucher sebagai bukti.');
     if(trim($reference)==='')throw new InvalidArgumentException('Reference penerapan voucher wajib untuk audit.');
     $pdo->prepare("UPDATE growth_loyalty_vouchers SET status='redeemed',redeemed_booking_id=?,redemption_value=?,redemption_reference=?,redeemed_by=?,redeemed_at=CURRENT_TIMESTAMP WHERE id=?")

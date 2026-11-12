@@ -1473,7 +1473,11 @@ switch ($action) {
                     try{$smartLockRefreshResult=processSmartLockBridgeJobById($pdo,(string)$smartLockRefreshJobId,$loggedInStaff,'late-checkout-refresh');}
                     catch(Throwable $smartLockError){$smartLockRefreshResult=['jobId'=>$smartLockRefreshJobId,'status'=>'error','message'=>clientExceptionMessage('Refresh smart-lock late check-out belum selesai',$smartLockError)];}
                 }
-                broadcastTelegramNotification($pdo,"⏰ *LATE CHECK-OUT*\nKamar: *{$booking['roomNumber']}*\nTamu: *{$booking['guestName']}*\nTindakan: *".strtoupper($action)."*\nBiaya: *Rp ".number_format($fee,0,',','.')."*\nPetugas: *".currentStaffLabel($loggedInStaff)."*",false);
+                // TG-02: notifikasi late check-out berisi biaya (keuangan) sehingga
+                // dialihkan ke target bookings (yang menerima info tamu/finance),
+                // bukan ke housekeeping/keamanan yang menerima pesan operasional murni.
+                $lateIsFinancial = in_array($action,['charged','extended'],true) && $fee>0;
+                broadcastTelegramNotification($pdo,"⏰ *LATE CHECK-OUT*\nKamar: *{$booking['roomNumber']}*\nTamu: *{$booking['guestName']}* (biaya *Rp ".number_format($fee,0,',','.').")\nTindakan: *".strtoupper($action)."*\nPetugas: *".currentStaffLabel($loggedInStaff)."*",false,$lateIsFinancial?'bookings':'operations');
             } elseif ($command === 'daily-summary') {
         requireCapability($loggedInStaff,'daily_summary',['admin','manager','receptionist']);
         $sumDate = trim((string)($input['date'] ?? date('Y-m-d')));

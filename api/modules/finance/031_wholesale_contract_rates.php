@@ -240,6 +240,13 @@ function tamasyaWholesaleContractRateQuote(PDO $pdo, string $propertyId, array $
         $quote['reason'] = 'Total tarif kontrak bernilai nol.';
         return $quote;
     }
+    // FIN-13: kuotasi menolak paket include_tax=0 — engine harga tidak
+    // membedakan harga ber-PBJT vs belum, sehingga paket tanpa pajak akan
+    // tercatat sebagai pendapatan lebih rendah dari yang sebenarnya.
+    if ((int)($plan['include_tax'] ?? 1) !== 1) {
+        $quote['reason'] = 'Paket tarif kontrak ini memakai harga tanpa pajak; hanya paket harga-sudah-termasuk-pajak yang boleh dipakai.';
+        return $quote;
+    }
     $quote['nights'] = $nightly['nights'];
     $quote['total'] = $total;
     $quote['nightlyPrice'] = round($total / max(1, count($nightly['nights'])), 2);

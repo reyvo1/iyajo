@@ -453,3 +453,16 @@ function tamasyaPhpMailWithAttachments(string $to,string $subject,string $html,a
     $headers="From: {$from}\r\nReply-To: {$from}\r\nMIME-Version: 1.0\r\nContent-Type: {$mime['contentType']}\r\nX-Mailer: TAMASYA-Canonical-Report";
     return @mail($to,$subject,$mime['body'],$headers);
 }
+
+/** EML-02: cek apakah email laporan untuk operation ID ini sudah pernah dikirim
+ * (dedup idempoten; gagal-aman ke false bila tabel audit tidak tersedia). */
+function tamasyaCanonicalReportEmailAlreadySent(PDO $pdo, string $operationId): bool {
+    if ($operationId === '') return false;
+    try {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM audit_logs WHERE action='Mengirim laporan resmi canonical' AND operation_id=?");
+        $stmt->execute([$operationId]);
+        return (int)$stmt->fetchColumn() > 0;
+    } catch (Throwable $ignored) {
+        return false;
+    }
+}

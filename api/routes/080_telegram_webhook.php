@@ -2434,8 +2434,48 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                                                 elseif (!empty($remainingParts[$i])) { $bookingSource = $remainingParts[$i]; $i++; }
                                                 else $i++;
                                             }
+                                            // FIN-28: cross-check harga nego & sumber dari sesi staf
+                                            // terhadap tombol konfirmasi; bila tidak cocok, tolak.
+                                            $ctxRoom = $ctxParts[0] ?? '';
+                                            $ctxGuest = $ctxParts[1] ?? '';
+                                            $ctxNights = isset($ctxParts[3]) ? (int)$ctxParts[3] : 0;
+                                            if ($ctxRoom !== '' && $ctxRoom !== $roomNumber) {
+                                                $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nKamar di sesi nego (*{$ctxRoom}*) berbeda dari tombol (*{$roomNumber}*). Silakan mulai ulang proses jual kamar dari menu.";
+                                                $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                                $alertText = "Kamar tidak cocok";
+                                                $stateProcessed = true;
+                                                $skipBooking = true;
+                                            } elseif ($ctxNights > 0 && $ctxNights !== $nights) {
+                                                $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nDurasi di sesi nego (*{$ctxNights} malam*) berbeda dari tombol (*{$nights} malam*). Silakan mulai ulang proses jual kamar dari menu.";
+                                                $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                                $alertText = "Durasi tidak cocok";
+                                                $stateProcessed = true;
+                                                $skipBooking = true;
+                                            }
                                         }
                                         if ($guestName === 'Walk-in') $bookingSource = 'Direct';
+                                        $skipBooking = false;
+                                        if (!empty($loggedInStaff['telegram_context'])) {
+                                            $ctxCheckParts = explode(":", $loggedInStaff['telegram_context']);
+                                            $ctxCheckRoom = $ctxCheckParts[0] ?? '';
+                                            $ctxCheckNights = isset($ctxCheckParts[3]) ? (int)$ctxCheckParts[3] : 0;
+                                            if ($ctxCheckRoom !== '' && $ctxCheckRoom !== $roomNumber) {
+                                                $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nKamar di sesi nego (*{$ctxCheckRoom}*) berbeda dari tombol (*{$roomNumber}*). Silakan mulai ulang proses jual kamar dari menu.";
+                                                $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                                $alertText = "Kamar tidak cocok";
+                                                $stateProcessed = true;
+                                                $skipBooking = true;
+                                            } elseif ($ctxCheckNights > 0 && $ctxCheckNights !== $nights) {
+                                                $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nDurasi di sesi nego (*{$ctxCheckNights} malam*) berbeda dari tombol (*{$nights} malam*). Silakan mulai ulang proses jual kamar dari menu.";
+                                                $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                                $alertText = "Durasi tidak cocok";
+                                                $stateProcessed = true;
+                                                $skipBooking = true;
+                                            }
+                                        }
+                                        if ($skipBooking) {
+                                            $stateProcessed = true;
+                                        } else {
                                         $finalBankId = ($bankAccountId !== null && $bankAccountId !== 'none' && $bankAccountId !== '') ? $bankAccountId : null;
                                         $finalPaymentMethod = $paymentMethod ?: null;
                                         $vatRate = resolveConfiguredTaxRate($pdo, $bookingSource, 'room', 0, $checkIn);
@@ -2497,6 +2537,7 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                                         ];
                                         $alertText = "Penjualan Kamar " . $roomNumber . " Berhasil!";
                                         
+                                        }
                                     } catch (Exception $e) {
                                         if ($pdo->inTransaction()) $pdo->rollBack();
                                         $replyText = clientExceptionMessage("❌ Gagal memproses penjualan kamar", $e);
@@ -3726,6 +3767,7 @@ $txBase = array_key_exists('baseAmount', $tgTx) && $tgTx['baseAmount'] !== null 
                                      "------------------------------------\n" .
                                      "💵 *Arus Likuid Bersih: Rp " . tamasyaTelegramFormatAmount($cashflow) . "*\n" .
                                      "💰 *Saldo Likuid Akhir: Rp " . tamasyaTelegramFormatAmount($finalBalance) . "*\n\n" .
+                                     "ℹ️ *Akumulasi sejak awal pencatatan* (bukan periode berjalan; untuk angka periode tertentu pakai Laporan Resmi di web).\n" .
                                      "Laporan langsung tersinkron ke semua perangkat terhubung.";
                         $replyMarkup = [
                             "inline_keyboard" => [
@@ -5708,7 +5750,28 @@ Shift ditutup di database server dengan catatan Anda. Selisih: *{$result['varian
                             $stmtRoom->execute([$roomNumber]);
                             $room = $stmtRoom->fetch();
 
-                            if ($room && tamasyaDeriveRoomOperationalStatus(getRoomOperationalBlockers($pdo,$roomNumber,false)) === 'available') {
+                            // FIN-28: cross-check harga nego/sumber dari sesi staf terhadap tombol konfirmasi
+                            $negoSkipBooking = false;
+                            if (!empty($currentCtx)) {
+                                $negoCtxParts = explode(":", $currentCtx);
+                                $negoCtxRoom = $negoCtxParts[0] ?? '';
+                                $negoCtxNights = isset($negoCtxParts[3]) ? (int)$negoCtxParts[3] : 0;
+                                if ($negoCtxRoom !== '' && $negoCtxRoom !== $roomNumber) {
+                                    $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nKamar di sesi nego (*{$negoCtxRoom}*) berbeda dari tombol (*{$roomNumber}*). Silakan mulai ulang proses jual kamar dari menu.";
+                                    $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                    $alertText = "Kamar tidak cocok";
+                                    $stateProcessed = true;
+                                    $negoSkipBooking = true;
+                                } elseif ($negoCtxNights > 0 && $negoCtxNights !== $nights) {
+                                    $replyText = "⚠️ *KONFIRMASI DITOLAK*\n\nDurasi di sesi nego (*{$negoCtxNights} malam*) berbeda dari tombol (*{$nights} malam*). Silakan mulai ulang proses jual kamar dari menu.";
+                                    $replyMarkup = ["inline_keyboard" => [["text" => "⬅️ Pilih Kamar Lain", "callback_data" => "sell_room_list"]]];
+                                    $alertText = "Durasi tidak cocok";
+                                    $stateProcessed = true;
+                                    $negoSkipBooking = true;
+                                }
+                            }
+                            if ($negoSkipBooking) {
+                            } elseif ($room && tamasyaDeriveRoomOperationalStatus(getRoomOperationalBlockers($pdo,$roomNumber,false)) === 'available') {
                                 try {
                                     $checkIn = date("Y-m-d");
                                     $checkOut = date("Y-m-d", strtotime("+$nights day"));
@@ -7313,6 +7376,7 @@ $tgTx=createTelegramCashTransaction($pdo, $telegramUpdateOperationId, $loggedInS
                                  "------------------------------------\n" .
                                  "💵 *Arus Likuid Bersih: Rp " . tamasyaTelegramFormatAmount($cashflow) . "*\n" .
                                  "💰 *Saldo Likuid Akhir: Rp " . tamasyaTelegramFormatAmount($finalBalance) . "*\n\n" .
+                                 "ℹ️ *Akumulasi sejak awal pencatatan* (bukan periode berjalan; untuk angka periode tertentu pakai Laporan Resmi di web).\n" .
                                  "Laporan langsung tersinkron ke semua perangkat terhubung.";
                 }
             } elseif (strpos($command, '/riwayat_shift') === 0) {

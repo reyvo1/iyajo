@@ -1080,6 +1080,9 @@ function createTelegramCashTransaction($pdo, $operationId, $loggedInStaff, array
         $transaction['taxSnapshotStatus']=$serverTax['taxSnapshotStatus'];
         $transaction['taxSource']=$serverTax['taxSource'];
         $transaction['taxRuleId']=$serverTax['taxRuleId'];
+        // FIN-04: jalur Web menyimpan nama aturan pajak; Telegram menyamakannya
+        // agar transaksi kas bot tidak kehilangan referensi aturan PBJT.
+        $transaction['taxRuleName']=$serverTax['taxRuleName']??null;
         $requiresOpenShift=tamasyaManualTransactionRequiresOpenShift($transaction);
         $shiftSessionId=resolveOpenShiftSessionId($pdo,$loggedInStaff,$requiresOpenShift);
         $transaction['shiftSessionId']=$shiftSessionId;

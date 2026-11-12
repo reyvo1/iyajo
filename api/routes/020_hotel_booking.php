@@ -642,7 +642,7 @@ switch ($action) {
                 if (isset($bData['roomType'])) { $fieldsToUpdate[] = "roomType = ?"; $params[] = $bData['roomType']; }
                 if (isset($bData['checkIn'])) { $fieldsToUpdate[] = "checkIn = ?"; $params[] = $bData['checkIn']; }
                 if (isset($bData['checkOut'])) { $fieldsToUpdate[] = "checkOut = ?"; $params[] = $bData['checkOut']; }
-                if (isset($bData['totalAmount'])) { $fieldsToUpdate[] = "totalAmount = ?"; $params[] = (int)round(floatval($bData['totalAmount'])); }
+                if (isset($bData['totalAmount'])) { $fieldsToUpdate[] = "totalAmount = ?"; $params[] = round(floatval($bData['totalAmount']), 2); }
                 if (isset($bData['bookingSource'])) { $fieldsToUpdate[] = "bookingSource = ?"; $params[] = trim((string)$bData['bookingSource']) ?: 'Direct'; }
                 // vatRate/vatAmount dari browser tidak pernah dipercaya. Biaya baru
                 // ditambahkan sebagai snapshot komponennya; edit sumber/tanggal tanpa

@@ -2156,7 +2156,7 @@ $promoAppliedAmount = $totalAmount;
         $result=['bookingId'=>$bookingId,'bookingStatus'=>$lifecycleStatus,'stayMode'=>$stayMode,'scheduledCheckInAt'=>$scheduledCheckInAt,'scheduledCheckOutAt'=>$scheduledCheckOutAt,'paymentStatus'=>$final['paymentStatus']??'unpaid','amountPaid'=>(float)($final['amountPaid']??0),'balanceDue'=>(float)($final['balanceDue']??0),'roomNumber'=>$roomNumber,'roomType'=>$roomType,'totalAmount'=>$totalAmount,'discountAmount'=>$discountAmount,'vatRate'=>$vatRate,'vatAmount'=>$vatAmount,'transactionIds'=>$txIds,'operationId'=>$operationId,'lifecycleIntent'=>$lifecycleIntent,'securityDeposit'=>$securityDepositSummary,'telegramMessage'=>$telegramMessage];
         tamasyaCompleteCanonicalBookingReceipt($pdo,$operationId,$result);
         if(!$joinGroupTransaction)tamasyaFinancialCommit($pdo);
-        if(!$joinGroupTransaction&&$broadcast&&$telegramMessage!=='')broadcastTelegramNotification($pdo,$telegramMessage);
+        if(!$joinGroupTransaction&&$broadcast&&$telegramMessage!=='')broadcastTelegramNotification($pdo,$telegramMessage,false,'bookings');
         return ['duplicate'=>false]+$result;
     }catch(Throwable $e){
         if(!$joinGroupTransaction&&$pdo->inTransaction())$pdo->rollBack();
