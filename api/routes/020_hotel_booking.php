@@ -77,7 +77,7 @@ switch ($action) {
             if(!hasCapability($loggedInStaff,'manage_stay_access',['admin','manager','receptionist']))throw new DomainException('Peran ini tidak berhak menetapkan harga nego.',403);
             if($method==='GET'){
                 $q=$pdo->prepare('SELECT * FROM bookings WHERE id=? LIMIT 1');$q->execute([$id]);$booking=$q->fetch(PDO::FETCH_ASSOC);
-                if(!$booking)throw new RuntimeException('Booking tidak ditemukan.');
+                if(!$booking)throw new DomainException('Booking tidak ditemukan.',409);
                 $quote=tamasyaBookingNegotiationQuote($pdo,$booking);$preview=null;
                 if(isset($_GET['finalTotal'])){
                     if(!is_numeric($_GET['finalTotal']))throw new InvalidArgumentException('Harga final tidak valid.');
@@ -356,7 +356,7 @@ switch ($action) {
                 $oldLifecycleStatus = strtolower((string)($oldBooking['status'] ?? ''));
                 if (!in_array($oldLifecycleStatus, ['reserved','active'], true)) {
                     http_response_code(409);
-                    throw new RuntimeException('Hanya reservasi menunggu check-in atau booking aktif yang boleh diperbarui. Booking selesai/batal harus dikoreksi melalui workflow audit.');
+                    throw new DomainException('Hanya reservasi menunggu check-in atau booking aktif yang boleh diperbarui. Booking selesai/batal harus dikoreksi melalui workflow audit.',409);
                 }
                 $editCheckinTime='14:00:00';
                 $editCheckoutTime='12:00:00';
@@ -391,7 +391,7 @@ switch ($action) {
                 $ledgerBeforeUpdate=bookingLedgerTotals($pdo,$id);
                 if($effectiveTotal+0.01<$ledgerBeforeUpdate['net']){
                     http_response_code(409);
-                    throw new RuntimeException('Total booking tidak boleh lebih kecil dari penerimaan bersih yang sudah masuk. Proses refund/penyesuaian terlebih dahulu.');
+                    throw new DomainException('Total booking tidak boleh lebih kecil dari penerimaan bersih yang sudah masuk. Proses refund/penyesuaian terlebih dahulu.',409);
                 }
 
                 $oldRoomNumber = (string)($oldBooking['roomNumber'] ?? '');
@@ -399,21 +399,21 @@ switch ($action) {
                 $roomTransfer = $newRoomNumber !== '' && $newRoomNumber !== $oldRoomNumber;
                 if($isDedicatedRoomTransfer){
                     if($oldLifecycleStatus!=='active'){
-                        http_response_code(409);
-                        throw new RuntimeException('Endpoint pindah kamar aktif hanya untuk tamu yang sudah check-in. Reservasi mendatang dipindahkan melalui edit reservasi.');
-                    }
+                                        http_response_code(409);
+                                        throw new DomainException('Endpoint pindah kamar aktif hanya untuk tamu yang sudah check-in. Reservasi mendatang dipindahkan melalui edit reservasi.',409);
+                                    }
                     if(!$roomTransfer){
                         http_response_code(409);
-                        throw new RuntimeException('Kamar tujuan harus berbeda dari kamar aktif saat ini.');
+                        throw new DomainException('Kamar tujuan harus berbeda dari kamar aktif saat ini.',409);
                     }
                     $expectedVersion=(int)($transferContext['expectedVersion'] ?? 0);
                     if($expectedVersion<=0 || (int)($oldBooking['version'] ?? 0)!==$expectedVersion){
                         http_response_code(409);
-                        throw new RuntimeException('Data booking sudah berubah sejak form pindah kamar dibuka. Muat ulang data kamar lalu ulangi agar tidak menimpa perubahan user lain.');
+                        throw new DomainException('Data booking sudah berubah sejak form pindah kamar dibuka. Muat ulang data kamar lalu ulangi agar tidak menimpa perubahan user lain.',409);
                     }
                 } elseif($roomTransfer && $oldLifecycleStatus==='active') {
                     http_response_code(409);
-                    throw new RuntimeException('Pindah kamar booking aktif tidak boleh melalui edit booking generik. Gunakan command /api/room-transfers/{bookingId}.');
+                    throw new DomainException('Pindah kamar booking aktif tidak boleh melalui edit booking generik. Gunakan command /api/room-transfers/{bookingId}.',409);
                 }
                 $targetRoom = null;
                 $sourceRoom = null;
@@ -440,11 +440,11 @@ switch ($action) {
                 if(!$clientTx){
                     if(array_key_exists('totalAmount',$bData) && !moneyMatches($requestedTotalAmount,$oldTotalAmount,0.01)){
                         http_response_code(409);
-                        throw new RuntimeException('Total booking tidak boleh diubah melalui edit detail biasa. Gunakan transaksi biaya/refund atau koreksi audit.');
+                        throw new DomainException('Total booking tidak boleh diubah melalui edit detail biasa. Gunakan transaksi biaya/refund atau koreksi audit.',409);
                     }
                     if(array_key_exists('extras',$bData) && $canonicalExtras($requestedExtras)!==$canonicalExtras($oldExtras)){
                         http_response_code(409);
-                        throw new RuntimeException('Daftar layanan booking tidak boleh diubah tanpa transaksi biaya yang sesuai.');
+                        throw new DomainException('Daftar layanan booking tidak boleh diubah tanpa transaksi biaya yang sesuai.',409);
                     }
                 }else{
                     if(!is_array($clientTx)){
@@ -465,7 +465,7 @@ switch ($action) {
                     $expectedTotalAmount=round($oldTotalAmount+$semanticAmount,2);
                     if(!moneyMatches($requestedTotalAmount,$expectedTotalAmount,0.01)){
                         http_response_code(409);
-                        throw new RuntimeException('Total booking harus bertambah tepat sebesar transaksi biaya: Rp '.number_format($semanticAmount,0,',','.').'.');
+                        throw new DomainException('Total booking harus bertambah tepat sebesar transaksi biaya: Rp '.number_format($semanticAmount,0,',','.').'.',409);
                     }
                     if($semanticAction==='extra'){
                         $newExtraId=trim((string)($clientTx['bookingExtraId'] ?? ''));
@@ -477,12 +477,12 @@ switch ($action) {
                         $newById=[];foreach($requestedExtras as $extraRow){$extraId=(string)($extraRow['id']??'');if($extraId!=='')$newById[$extraId]=$extraRow;}
                         if(isset($oldById[$newExtraId]) || !isset($newById[$newExtraId]) || count($newById)!==count($oldById)+1){
                             http_response_code(409);
-                            throw new RuntimeException('Transaksi extra harus menambahkan tepat satu layanan baru dan tidak boleh menimpa layanan lama.');
+                            throw new DomainException('Transaksi extra harus menambahkan tepat satu layanan baru dan tidak boleh menimpa layanan lama.',409);
                         }
                         foreach($oldById as $extraId=>$oldExtraRow){
                             if(!isset($newById[$extraId]) || $canonicalExtras([$newById[$extraId]])!==$canonicalExtras([$oldExtraRow])){
                                 http_response_code(409);
-                                throw new RuntimeException('Layanan lama tidak boleh diubah saat menambahkan pembayaran extra baru.');
+                                throw new DomainException('Layanan lama tidak boleh diubah saat menambahkan pembayaran extra baru.',409);
                             }
                         }
                         $newExtra=$newById[$newExtraId];
@@ -491,15 +491,15 @@ switch ($action) {
                             : round(max(0,(float)($newExtra['price']??0))*max(1,(int)($newExtra['qty']??1)),2);
                         if(!moneyMatches($newExtraAmount,$semanticAmount,0.01)){
                             http_response_code(409);
-                            throw new RuntimeException('Nilai layanan extra harus sama dengan nominal transaksi booking.');
+                            throw new DomainException('Nilai layanan extra harus sama dengan nominal transaksi booking.',409);
                         }
                     }elseif(array_key_exists('extras',$bData) && $canonicalExtras($requestedExtras)!==$canonicalExtras($oldExtras)){
                         http_response_code(409);
-                        throw new RuntimeException('Daftar layanan hanya boleh berubah pada transaksi extra.');
+                        throw new DomainException('Daftar layanan hanya boleh berubah pada transaksi extra.',409);
                     }
                     if($semanticAction==='extension' && strtotime($effectiveEndAt)<=strtotime((string)$oldStayWindow['endAt'])){
                         http_response_code(409);
-                        throw new RuntimeException('Biaya perpanjangan wajib disertai waktu checkout yang lebih lambat.');
+                        throw new DomainException('Biaya perpanjangan wajib disertai waktu checkout yang lebih lambat.',409);
                     }
 
                     $semanticTax=resolveBookingChargeTaxPolicy(
@@ -532,7 +532,7 @@ switch ($action) {
 
                 if (array_key_exists('status',$bData) && (string)$bData['status'] !== (string)$oldBooking['status']) {
                     http_response_code(409);
-                    throw new RuntimeException('Perubahan status booking wajib melalui endpoint status khusus agar pembayaran, kunci, housekeeping, audit, dan sinkronisasi diproses bersama.');
+                    throw new DomainException('Perubahan status booking wajib melalui endpoint status khusus agar pembayaran, kunci, housekeeping, audit, dan sinkronisasi diproses bersama.',409);
                 }
 
                 // Kunci kamar sumber dan kamar efektif dalam transaksi yang sama. Pemeriksaan
@@ -542,7 +542,7 @@ switch ($action) {
                     $stmtSourceRoom = $pdo->prepare("SELECT * FROM rooms WHERE number = ? LIMIT 1 FOR UPDATE");
                     $stmtSourceRoom->execute([$oldRoomNumber]);
                     $sourceRoom = $stmtSourceRoom->fetch();
-                    if (!$sourceRoom) throw new RuntimeException('Kamar asal booking tidak ditemukan.');
+                    if (!$sourceRoom) throw new DomainException('Kamar asal booking tidak ditemukan.',409);
                 }
 
                 if ($newRoomNumber === '') {
@@ -556,14 +556,14 @@ switch ($action) {
                 } else {
                     $targetRoom = $sourceRoom;
                 }
-                if (!$targetRoom) throw new RuntimeException('Kamar tujuan tidak ditemukan.');
+                if (!$targetRoom) throw new DomainException('Kamar tujuan tidak ditemukan.',409);
 
                 $targetBlockers=getRoomOperationalBlockers($pdo,$newRoomNumber,true);
                 if($oldLifecycleStatus==='active' && $roomTransfer){
                     // Perpindahan tamu fisik membutuhkan kamar yang benar-benar siap sekarang.
                     if(tamasyaDeriveRoomOperationalStatus($targetBlockers)!=='available'){
                         http_response_code(409);
-                        throw new RuntimeException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers) ?: 'Kamar tujuan belum siap untuk perpindahan tamu aktif.');
+                        throw new DomainException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers) ?: 'Kamar tujuan belum siap untuk perpindahan tamu aktif.',409);
                     }
                 }else{
                     // Reservasi/edit masa depan mengabaikan occupancy/HK saat ini dan hanya
@@ -571,7 +571,7 @@ switch ($action) {
                     $reservationBlockers=tamasyaReservationInventoryBlockers($targetBlockers);
                     if($reservationBlockers){
                         http_response_code(409);
-                        throw new RuntimeException('Kamar tujuan belum dapat menerima reservasi. '.roomOperationalBlockerMessage($newRoomNumber,$reservationBlockers));
+                        throw new DomainException('Kamar tujuan belum dapat menerima reservasi. '.roomOperationalBlockerMessage($newRoomNumber,$reservationBlockers),409);
                     }
                 }
 
@@ -587,22 +587,22 @@ switch ($action) {
                 $activeStayWindowChanged=$oldLifecycleStatus==='active' && ($oldStartTs!==$newStartTs || $oldEndTs!==$newEndTs);
                 if($oldLifecycleStatus==='active' && $oldStartTs!==$newStartTs){
                     http_response_code(409);
-                    throw new RuntimeException('Waktu mulai booking aktif tidak boleh diubah melalui edit biasa. Gunakan koreksi audit agar histori check-in tetap konsisten.');
+                    throw new DomainException('Waktu mulai booking aktif tidak boleh diubah melalui edit biasa. Gunakan koreksi audit agar histori check-in tetap konsisten.',409);
                 }
                 if($oldLifecycleStatus==='active' && $oldEndTs!==false && $newEndTs!==false && $newEndTs<$oldEndTs){
                     http_response_code(409);
-                    throw new RuntimeException('Masa inap booking aktif tidak boleh dipersingkat melalui edit biasa. Gunakan checkout/koreksi audit sesuai kejadian sebenarnya.');
+                    throw new DomainException('Masa inap booking aktif tidak boleh dipersingkat melalui edit biasa. Gunakan checkout/koreksi audit sesuai kejadian sebenarnya.',409);
                 }
                 if($roomTransfer && $activeStayWindowChanged){
                     http_response_code(409);
-                    throw new RuntimeException('Pindah kamar aktif dan perubahan masa inap harus dilakukan sebagai dua operasi terpisah agar okupansi, folio, dan akses kamar tetap konsisten.');
+                    throw new DomainException('Pindah kamar aktif dan perubahan masa inap harus dilakukan sebagai dua operasi terpisah agar okupansi, folio, dan akses kamar tetap konsisten.',409);
                 }
                 if($oldLifecycleStatus==='active' && !$roomTransfer && $oldEndTs!==$newEndTs){
                     $newCheckoutDueAt=trim((string)($effectiveStayWindow['checkoutDueAt']??''));
                     $accessMode=strtolower(trim((string)($oldBooking['accessMode']??'')));
                     if($newCheckoutDueAt==='' && in_array($accessMode,['smart','hybrid'],true) && strtolower((string)($oldBooking['keyControlStatus']??''))==='issued') {
                         http_response_code(409);
-                        throw new RuntimeException('Booking aktif dengan smart-lock tidak boleh menjadi open-ended tanpa masa berlaku akses yang pasti.');
+                        throw new DomainException('Booking aktif dengan smart-lock tidak boleh menjadi open-ended tanpa masa berlaku akses yang pasti.',409);
                     }
                     if($newCheckoutDueAt!=='') {
                         $deferredStayWindowSmartLockJobId=tamasyaR3QueueSmartLockValidityRefresh($pdo,$loggedInStaff,$oldBooking,$newCheckoutDueAt,'web-booking-edit');
@@ -618,7 +618,7 @@ switch ($action) {
                 if($hasTransferFinanceIntent){
                     if($clientTx){
                         http_response_code(409);
-                        throw new RuntimeException('Pindah kamar FINAL5B tidak menerima transaksi kas bersamaan dengan penyesuaian tarif. Biaya pindah masuk folio dan dibayar melalui pembayaran booking/checkout.');
+                        throw new DomainException('Pindah kamar FINAL5B tidak menerima transaksi kas bersamaan dengan penyesuaian tarif. Biaya pindah masuk folio dan dibayar melalui pembayaran booking/checkout.',409);
                     }
                     $serverTransferFinance=tamasyaBuildRoomTransferFinancialPlan(
                         $pdo,$oldBooking,$sourceRoom,$targetRoom,
@@ -642,7 +642,7 @@ switch ($action) {
                 if (isset($bData['roomType'])) { $fieldsToUpdate[] = "roomType = ?"; $params[] = $bData['roomType']; }
                 if (isset($bData['checkIn'])) { $fieldsToUpdate[] = "checkIn = ?"; $params[] = $bData['checkIn']; }
                 if (isset($bData['checkOut'])) { $fieldsToUpdate[] = "checkOut = ?"; $params[] = $bData['checkOut']; }
-                if (isset($bData['totalAmount'])) { $fieldsToUpdate[] = "totalAmount = ?"; $params[] = (int)round(floatval($bData['totalAmount'])); }
+                if (isset($bData['totalAmount'])) { $fieldsToUpdate[] = "totalAmount = ?"; $params[] = round(floatval($bData['totalAmount']), 2); }
                 if (isset($bData['bookingSource'])) { $fieldsToUpdate[] = "bookingSource = ?"; $params[] = trim((string)$bData['bookingSource']) ?: 'Direct'; }
                 // vatRate/vatAmount dari browser tidak pernah dipercaya. Biaya baru
                 // ditambahkan sebagai snapshot komponennya; edit sumber/tanggal tanpa
@@ -788,15 +788,21 @@ switch ($action) {
                         $existingTx=$duplicateTx->fetch(PDO::FETCH_ASSOC)?:null;
                         $txId = $existingTx ? (string)$existingTx['id'] : generateServerId('tx_booking');
                         $bookingSemanticKey=$txAction==='extra'?'extra_service':'room_rental';
+                        $bookingChargeRequiresShift=false;
+                        $bookingChargeShiftSessionId=null;
+                        if(!$existingTx){
+                            $bookingChargeRequiresShift=tamasyaManualTransactionRequiresOpenShift(['type'=>'income','amount'=>$txAmt,'bankAccountId'=>$txBank]);
+                            $bookingChargeShiftSessionId=resolveOpenShiftSessionId($pdo,$loggedInStaff,$bookingChargeRequiresShift);
+                        }
                         $txId=tamasyaPostFinancialTransaction($pdo,[
                             'id'=>$txId,'type'=>'income','category'=>$txCat,'categorySystemKey'=>$bookingSemanticKey,'subcategory'=>$txSub,'roomNumber'=>$txRoom,
                             'amount'=>$txAmt,'date'=>$txDate,'description'=>$txDesc,'proofUrl'=>$txProof,'bankAccountId'=>$txBank,'bookingId'=>$id,
                             'createdBy'=>$txBy,'bookingSource'=>$txSource,'baseAmount'=>$tax['baseAmount'],'taxAmount'=>$tax['taxAmount'],'taxRate'=>$tax['taxRate'],
                             'taxSnapshotStatus'=>$tax['taxSnapshotStatus'],'taxSource'=>$tax['taxSource'],'taxRuleId'=>$tax['taxRuleId'],
                             'transactionKind'=>'booking_charge','sourceEntity'=>'booking','sourceEntityId'=>$id,'isSystemGenerated'=>1,
-                            'operationId'=>$txOperationId,'updatedBy'=>$loggedInStaff['id']??null,'updatedSource'=>'web','version'=>1
+                            'operationId'=>$txOperationId,'shiftSessionId'=>$bookingChargeShiftSessionId,'updatedBy'=>$loggedInStaff['id']??null,'updatedSource'=>'web','version'=>1
                         ],$loggedInStaff,'booking',['lockCatalog'=>true,'source'=>'web','idempotentByOperationId'=>true]);
-                        attachTransactionToActorShift($pdo,$txId,$loggedInStaff);
+                        if($bookingChargeShiftSessionId!==null) attachTransactionToActorShift($pdo,$txId,$loggedInStaff,$bookingChargeRequiresShift);
                         if ($txAction === 'extra') {
                             tamasyaAttachBookingExtraPayment(
                                 $pdo,(string)$id,
@@ -1137,7 +1143,7 @@ switch ($action) {
                 $roomEntityId = (string)($roomRecord['id'] ?? '');
                 if ($roomNum === '' || $roomEntityId === '') {
                     http_response_code(404);
-                    throw new RuntimeException('Kamar tidak ditemukan.');
+                    throw new DomainException('Kamar tidak ditemukan.',409);
                 }
 
                 $stmtB = $pdo->prepare("SELECT id,status,checkIn,checkOut FROM bookings WHERE roomNumber = ? AND status IN ('reserved','active') LIMIT 1 FOR UPDATE");
@@ -1145,75 +1151,75 @@ switch ($action) {
                 $blockingBooking = $stmtB->fetch(PDO::FETCH_ASSOC);
                 if ($blockingBooking) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar tidak dapat dihapus karena masih mempunyai reservasi menunggu atau booking aktif.');
+                    throw new DomainException('Kamar tidak dapat dihapus karena masih mempunyai reservasi menunggu atau booking aktif.',409);
                 }
                 $stmtAccess = $pdo->prepare("SELECT * FROM room_access_control WHERE room_number=? LIMIT 1 FOR UPDATE");
                 $stmtAccess->execute([$roomNum]);
                 $roomAccessBeforeDelete = $stmtAccess->fetch(PDO::FETCH_ASSOC) ?: null;
                 if ($roomAccessBeforeDelete && (!empty($roomAccessBeforeDelete['current_booking_id']) || in_array((string)($roomAccessBeforeDelete['physical_key_status'] ?? 'secured'), ['issued','missing','override'], true))) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai penugasan booking atau status kunci yang belum aman.');
+                    throw new DomainException('Kamar masih mempunyai penugasan booking atau status kunci yang belum aman.',409);
                 }
                 $stmtPendingRoomOps = $pdo->prepare("SELECT 1 FROM housekeeping_tasks WHERE room_number=? AND status NOT IN ('ready','completed') LIMIT 1 FOR UPDATE");
                 $stmtPendingRoomOps->execute([$roomNum]);
                 if ($stmtPendingRoomOps->fetchColumn()) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai tugas housekeeping terbuka. Selesaikan atau batalkan tugas terlebih dahulu.');
+                    throw new DomainException('Kamar masih mempunyai tugas housekeeping terbuka. Selesaikan atau batalkan tugas terlebih dahulu.',409);
                 }
                 $stmtPendingMaintenance=$pdo->prepare("SELECT 1 FROM maintenance_tickets WHERE asset_ref IN (?,?) AND status NOT IN ('completed','cancelled') LIMIT 1 FOR UPDATE");
                 $stmtPendingMaintenance->execute([$roomNum,'room:'.$roomNum]);
                 if($stmtPendingMaintenance->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai tiket maintenance aktif. Selesaikan atau batalkan tiket sebelum menghapus kamar.');
+                    throw new DomainException('Kamar masih mempunyai tiket maintenance aktif. Selesaikan atau batalkan tiket sebelum menghapus kamar.',409);
                 }
                 $stmtPendingCustody=$pdo->prepare("SELECT 1 FROM lost_found_items WHERE room_number=? AND custody_status IN ('found','secured','guest_notified') LIMIT 1 FOR UPDATE");
                 $stmtPendingCustody->execute([$roomNum]);
                 if($stmtPendingCustody->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai custody Lost & Found terbuka. Selesaikan custody sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai custody Lost & Found terbuka. Selesaikan custody sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingReview=$pdo->prepare("SELECT 1 FROM maintenance_cancellation_reviews WHERE room_number=? AND status='open' LIMIT 1 FOR UPDATE");
                 $stmtPendingReview->execute([$roomNum]);
                 if($stmtPendingReview->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai review pembatalan maintenance terbuka.');
+                    throw new DomainException('Kamar masih mempunyai review pembatalan maintenance terbuka.',409);
                 }
                 $stmtPendingGuestService=$pdo->prepare("SELECT 1 FROM guest_service_requests WHERE room_number=? AND status IN ('open','assigned','in_progress') LIMIT 1 FOR UPDATE");
                 $stmtPendingGuestService->execute([$roomNum]);
                 if($stmtPendingGuestService->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai permintaan tamu aktif. Selesaikan atau pindahkan konteks permintaan sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai permintaan tamu aktif. Selesaikan atau pindahkan konteks permintaan sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingIncident=$pdo->prepare("SELECT 1 FROM operational_incidents WHERE room_number=? AND status IN ('open','in_progress') LIMIT 1 FOR UPDATE");
                 $stmtPendingIncident->execute([$roomNum]);
                 if($stmtPendingIncident->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai security/safety/occupancy incident terbuka. Selesaikan incident sebelum menghapus master kamar.');
+                    throw new DomainException('Kamar masih mempunyai security/safety/occupancy incident terbuka. Selesaikan incident sebelum menghapus master kamar.',409);
                 }
                 $stmtPendingHold=$pdo->prepare("SELECT 1 FROM room_operational_holds WHERE room_number=? AND status='open' LIMIT 1 FOR UPDATE");
                 $stmtPendingHold->execute([$roomNum]);
                 if($stmtPendingHold->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai operational hold terbuka.');
+                    throw new DomainException('Kamar masih mempunyai operational hold terbuka.',409);
                 }
                 $stmtPendingAlert=$pdo->prepare("SELECT 1 FROM system_alerts WHERE acknowledged_at IS NULL AND source IN (?,?,?,?,?) LIMIT 1 FOR UPDATE");
                 $stmtPendingAlert->execute(['lost-found:'.$roomNum,'lost-found-custody:'.$roomNum,'room-damage:'.$roomNum,'maintenance-cancelled:'.$roomNum,'key-missing:'.$roomNum]);
                 if($stmtPendingAlert->fetchColumn()){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai alert operasional yang belum diselesaikan. Akui/tuntaskan alert sebelum menghapus kamar.');
+                    throw new DomainException('Kamar masih mempunyai alert operasional yang belum diselesaikan. Akui/tuntaskan alert sebelum menghapus kamar.',409);
                 }
                 $stmtPendingSmartLock = $pdo->prepare("SELECT 1 FROM smart_lock_jobs WHERE room_number=? AND status NOT IN ('completed','cancelled') LIMIT 1 FOR UPDATE");
                 $stmtPendingSmartLock->execute([$roomNum]);
                 if ($stmtPendingSmartLock->fetchColumn()) {
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai pekerjaan smart-lock tertunda.');
+                    throw new DomainException('Kamar masih mempunyai pekerjaan smart-lock tertunda.',409);
                 }
                 // R3 canonical readiness also covers structured Night Audit blockers and
                 // future blocker classes; room deletion must not maintain a parallel list.
                 $deleteCanonicalBlockers=getRoomOperationalBlockers($pdo,$roomNum,true);
                 if($deleteCanonicalBlockers){
                     http_response_code(409);
-                    throw new RuntimeException('Kamar masih mempunyai blocker operasional canonical: '.roomOperationalBlockerMessage($roomNum,$deleteCanonicalBlockers).'.');
+                    throw new DomainException('Kamar masih mempunyai blocker operasional canonical: '.roomOperationalBlockerMessage($roomNum,$deleteCanonicalBlockers).'.',409);
                 }
 
                 $roomBeforeDelete = array_merge(is_array($roomRecord) ? $roomRecord : ['id'=>$roomEntityId,'number'=>$roomNum], is_array($roomAccessBeforeDelete) ? ['access'=>$roomAccessBeforeDelete] : []);
@@ -1655,8 +1661,6 @@ switch ($action) {
                     ? trim((string)($input['bankAccountId'] ?? ''))
                     : '';
                 $ledgerBeforeSettlement = bookingLedgerTotals($pdo, $id);
-                $requireShiftForSale=(int)$pdo->query("SELECT require_open_shift_for_sale FROM hotel_operational_settings WHERE id='system_default' LIMIT 1")->fetchColumn()===1;
-                $checkoutShiftSessionId=null;
 
                 if ((int)($booking['isOpenEnded'] ?? 0) === 1) {
                     if (!array_key_exists('totalAmount', $input)) {
@@ -1720,8 +1724,6 @@ switch ($action) {
                     if($vacancyReportId==='')throw new RuntimeException('Checkout operasional dengan piutang wajib berasal dari laporan kamar kosong terverifikasi.');
                     if(!in_array($checkoutMode,['field_verified','manager_override'],true))throw new RuntimeException('Mode checkout operasional tidak valid untuk penundaan tagihan.');
                     if(tamasyaStringLength($financialClosureReason)<5)throw new InvalidArgumentException('Alasan piutang checkout minimal 5 karakter.');
-                }elseif($remainingTotalAmount>0){
-                    $checkoutShiftSessionId=resolveOpenShiftSessionId($pdo,$loggedInStaff,$requireShiftForSale);
                 }
                 $bookingVatRate = is_numeric($booking['vatRate'] ?? null) ? max(0.0, (float)$booking['vatRate']) : null;
                 $remainingVatAmount = 0.0;
@@ -1757,27 +1759,33 @@ switch ($action) {
                     $splitCashAmount = isset($input['splitCashAmount']) ? round((float)$input['splitCashAmount'], 2) : 0.0;
                     $splitTransferAmount = isset($input['splitTransferAmount']) ? round((float)$input['splitTransferAmount'], 2) : 0.0;
                     $splitTransferBankAccountId = $input['splitTransferBankAccountId'] ?? null;
-                    $postSettlement=function(string $transactionId,float $postingAmount,string $postingDescription,?string $postingBank,float $postingBase,float $postingTax,string $postingOperation,array $splitSnapshot=[]) use ($pdo,$roomCategoryName,$booking,$roomNumber,$id,$bookingSource,$bookingVatRate,$checkoutShiftSessionId,$loggedInStaff): bool {
+                    $postSettlement=function(string $transactionId,float $postingAmount,string $postingDescription,?string $postingBank,float $postingBase,float $postingTax,string $postingOperation,array $splitSnapshot=[]) use ($pdo,$roomCategoryName,$booking,$roomNumber,$id,$bookingSource,$bookingVatRate,$loggedInStaff): bool {
                         // A lost HTTP response may legitimately replay the same checkout command.
                         // Reuse is allowed only after the central posting authority proves that
                         // the complete financial intent is identical to the committed row.
                         $exists=$pdo->prepare("SELECT id FROM transactions WHERE operationId=? LIMIT 1 FOR UPDATE");
                         $exists->execute([$postingOperation]);
                         $wasExisting=(bool)$exists->fetchColumn();
+                        $postingRequiresShift=!empty($splitSnapshot['isSplitPayment'])
+                            ? ((float)($splitSnapshot['splitCashAmount']??0)>0.009)
+                            : tamasyaManualTransactionRequiresOpenShift(['type'=>'income','amount'=>$postingAmount,'bankAccountId'=>$postingBank]);
+                        $postingShiftSessionId=null;
+                        if(!$wasExisting)$postingShiftSessionId=resolveOpenShiftSessionId($pdo,$loggedInStaff,$postingRequiresShift);
                         // A live booking settlement is covered by
                         // tamasyaAssertLiveTaxSnapshotIntegrity(), which requires the tax
-                        // contract on booking income. Without it this row becomes a poison
-                        // row that blocks every later posting in the hotel.
-                        $settlementTaxRule=resolveConfiguredTaxRule($pdo,$bookingSource,'settlement',date('Y-m-d'));
+                        // contract on booking income. The settlement amount is an
+                        // allocation of the booking's aggregate PBJT snapshot, not a new
+                        // sale under one live rule; the allocation attach below fills the
+                        // final component rule evidence.
                         tamasyaPostFinancialTransaction($pdo,[
                             'id'=>$transactionId,'type'=>'income','category'=>$roomCategoryName,'categorySystemKey'=>'room_rental','subcategory'=>$booking['roomType']??null,
                             'roomNumber'=>$roomNumber,'amount'=>$postingAmount,'date'=>date('Y-m-d'),'description'=>$postingDescription,'createdBy'=>currentStaffLabel($loggedInStaff),
                             'bankAccountId'=>$postingBank,'bookingId'=>$id,'bookingSource'=>$bookingSource,'baseAmount'=>$postingBase,'taxAmount'=>$postingTax,
                             'taxRate'=>$bookingVatRate,'transactionKind'=>'settlement','sourceEntity'=>'booking','sourceEntityId'=>$id,'isSystemGenerated'=>1,
-                            'operationId'=>$postingOperation,'shiftSessionId'=>$checkoutShiftSessionId,'updatedBy'=>$loggedInStaff['id']??null,
-                            'taxRuleId'=>($settlementTaxRule['matched']??false)?(string)$settlementTaxRule['ruleId']:null,
-                            'taxRuleName'=>($settlementTaxRule['matched']??false)?(string)$settlementTaxRule['ruleName']:null,
-                            'taxSource'=>'live_rule','taxSnapshotStatus'=>'confirmed',
+                            'operationId'=>$postingOperation,'shiftSessionId'=>$postingShiftSessionId,'updatedBy'=>$loggedInStaff['id']??null,
+                            'taxRuleId'=>null,
+                            'taxRuleName'=>null,
+                            'taxSource'=>'booking_component_allocation','taxSnapshotStatus'=>'confirmed',
                             'updatedSource'=>'web','version'=>1,
                             'isSplitPayment'=>!empty($splitSnapshot['isSplitPayment'])?1:0,
                             'splitCashAmount'=>$splitSnapshot['splitCashAmount']??0,
@@ -1789,7 +1797,7 @@ switch ($action) {
                     if ($isSplitPayment) {
                         $splitTransferBankAccountId=trim((string)$splitTransferBankAccountId);
                         if ($splitCashAmount <= 0 || $splitTransferAmount <= 0 || $splitTransferBankAccountId===''
-                            || !moneyMatches($splitCashAmount + $splitTransferAmount, $remainingTotalAmount)) {
+                            || !moneyMatches($splitCashAmount + $splitTransferAmount, $remainingTotalAmount, 0.01)) {
                             http_response_code(422);
                             throw new InvalidArgumentException('Nominal split checkout harus sama dengan sisa tagihan dan akun transfer/QRIS wajib dipilih.');
                         }

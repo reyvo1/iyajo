@@ -26,6 +26,7 @@ function tamasyaCanonicalReportTypes(): array {
         'reconciliation' => 'Rekonsiliasi Bank/QRIS',
         'backfill' => 'Backfill & Koreksi Historis',
         'salary' => 'Laporan Gaji',
+        'owner_report' => 'Laporan Owner (Keuangan & Gaji)',
         'attendance' => 'Laporan Absensi',
         'inventory' => 'Laporan Inventaris',
         'inventory_maintenance' => 'Pemeliharaan Inventaris',
@@ -175,6 +176,57 @@ function tamasyaCanonicalReportFinancial(PDO $pdo,string $from,string $to): arra
     return ['summary'=>$summary,'sheets'=>['Transaksi'=>tamasyaCanonicalReportPublicRows($tx),'Kas & Bank'=>$accountRows]];
 }
 
+/** Ringkasan + sheet keuangan lengkap (transaksi, kas/bank, pajak, jurnal)
+ * dalam satu snapshot server. Dipakai bersama oleh laporan financial_summary
+ * dan laporan gabungan owner_report agar angkanya identik. */
+function tamasyaCanonicalReportFinancialFull(PDO $pdo,string $from,string $to): array {
+    $built=tamasyaCanonicalReportFinancial($pdo,$from,$to);$summary=$built['summary'];$sheets=$built['sheets'];
+    // Finance report gets accounting journal and tax sheets from same server snapshot.
+    $taxRows=[];foreach(tamasyaCanonicalReportTransactionRows($pdo,$from,$to) as $r){
+        if((float)$r['Pajak']>0||$r['Status Pajak']!=='not_applicable')$taxRows[]=[
+            'Dokumen'=>$r['Dokumen'],'Tanggal'=>$r['Tanggal'],'Jenis'=>$r['Jenis'],'Kategori'=>$r['Kategori'],'Deskripsi'=>$r['Deskripsi'],'Nominal'=>$r['Nominal'],'DPP'=>$r['DPP']===null?null:($r['_isRevenueRefund']?-$r['DPP']:$r['DPP']),'Pajak'=>$r['Pajak']===null?null:($r['_isRevenueRefund']?-$r['Pajak']:$r['Pajak']),'Tarif Pajak'=>$r['Tarif Pajak'],'Status Pajak'=>$r['Status Pajak'],'Asal Record'=>$r['Asal Record']
+        ];
+    }
+    $sheets['Pajak']=$taxRows;
+    if(tamasyaCanonicalReportTableExists($pdo,'journal_entries')&&tamasyaCanonicalReportTableExists($pdo,'journal_lines')){
+        $sheets['Jurnal']=tamasyaCanonicalReportQuery($pdo,"SELECT je.entry_date AS Tanggal,je.transaction_id AS `Transaction ID`,je.description AS Deskripsi,jl.account_code AS `Kode Akun`,jl.account_name AS Akun,jl.debit AS Debit,jl.credit AS Kredit FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE je.entry_date>=? AND je.entry_date<=? ORDER BY je.entry_date,je.id,jl.id",[$from,$to]);
+    }
+    return ['summary'=>$summary,'sheets'=>$sheets];
+}
+
+/** Sheet gaji beserta rincian komponen tunjangan dan potongan per karyawan.
+ * Kolom total tetap dipertahankan agar kompatibel dengan laporan gaji lama;
+ * dua sheet rincian baru menyingkap setiap komponen (mis. BPJS, PPh, kasbon). */
+function tamasyaCanonicalReportSalarySheets(PDO $pdo,string $fromMonth,string $toMonth): array {
+    $raw=tamasyaCanonicalReportQuery($pdo,"SELECT period,staff_name,basic_salary,allowances,bonus,deductions,net_salary,status,payment_method,paid_at,detailed_allowances,detailed_deductions FROM salary_slips WHERE period>=? AND period<=? ORDER BY period,staff_name",[$fromMonth,$toMonth]);
+    $main=[];$allow=[];$deduct=[];
+    $totBasic=0.0;$totAllow=0.0;$totBonus=0.0;$totDeduct=0.0;$totNet=0.0;
+    foreach($raw as $r){
+        $basic=tamasyaCanonicalReportMoney($r['basic_salary']??0);$allowAmt=tamasyaCanonicalReportMoney($r['allowances']??0);$bonus=tamasyaCanonicalReportMoney($r['bonus']??0);$ded=tamasyaCanonicalReportMoney($r['deductions']??0);$net=tamasyaCanonicalReportMoney($r['net_salary']??0);
+        $totBasic+=$basic;$totAllow+=$allowAmt;$totBonus+=$bonus;$totDeduct+=$ded;$totNet+=$net;
+        $period=(string)($r['period']??'');$staff=(string)($r['staff_name']??'');
+        $fmt=static fn($n)=>number_format((float)$n,0,',','.');
+        $allowList=[];foreach((json_decode((string)($r['detailed_allowances']??'[]'),true)?:[]) as $c){
+            $amt=tamasyaCanonicalReportMoney(is_array($c)?($c['amount']??0):0);if($amt<=0)continue;
+            $name=(trim((string)(is_array($c)?($c['name']??''):''))?:'Tunjangan');
+            $allowList[]=['Periode'=>$period,'Karyawan'=>$staff,'Komponen'=>$name,'Nominal'=>$amt];
+        }
+        $dedList=[];foreach((json_decode((string)($r['detailed_deductions']??'[]'),true)?:[]) as $c){
+            $amt=tamasyaCanonicalReportMoney(is_array($c)?($c['amount']??0):0);if($amt<=0)continue;
+            $name=(trim((string)(is_array($c)?($c['name']??''):''))?:'Potongan');
+            $dedList[]=['Periode'=>$period,'Karyawan'=>$staff,'Komponen'=>$name,'Nominal'=>$amt];
+        }
+        // Keterangan ringkas tiap komponen sesuai input, tampil langsung di baris karyawan.
+        $allowText=implode('; ',array_map(static fn($c)=>$c['Komponen'].': '.$fmt($c['Nominal']),$allowList));
+        $dedText=implode('; ',array_map(static fn($c)=>$c['Komponen'].': '.$fmt($c['Nominal']),$dedList));
+        foreach($allowList as $row)$allow[]=$row;
+        foreach($dedList as $row)$deduct[]=$row;
+        $main[]=['Periode'=>$period,'Karyawan'=>$staff,'Gaji Pokok'=>$basic,'Tunjangan'=>$allowAmt,'Bonus'=>$bonus,'Potongan'=>$ded,'Gaji Bersih'=>$net,'Status'=>$r['status']??'','Metode'=>$r['payment_method']??'','Dibayar Pada'=>$r['paid_at']??'','Rincian Tunjangan'=>$allowText,'Rincian Potongan'=>$dedText];
+    }
+    $summary=['Jumlah Slip'=>count($main),'Total Gaji Pokok'=>round($totBasic,2),'Total Tunjangan'=>round($totAllow,2),'Total Bonus'=>round($totBonus,2),'Total Potongan'=>round($totDeduct,2),'Total Gaji Bersih'=>round($totNet,2)];
+    return ['summary'=>$summary,'sheets'=>['Gaji'=>$main,'Rincian Tunjangan'=>$allow,'Rincian Potongan'=>$deduct]];
+}
+
 function tamasyaCanonicalReportSnapshot(PDO $pdo,array $user,string $type,string $from,string $to): array {
     $types=tamasyaCanonicalReportTypes();
     if(!isset($types[$type]))throw new InvalidArgumentException('Jenis laporan tidak dikenal.');
@@ -184,17 +236,21 @@ function tamasyaCanonicalReportSnapshot(PDO $pdo,array $user,string $type,string
     $summary=[];$sheets=[];
     $archive=null;
     if($type==='financial_summary'){
-        $built=tamasyaCanonicalReportFinancial($pdo,$from,$to);$summary=$built['summary'];$sheets=$built['sheets'];
-        // Finance report gets accounting journal and tax sheets from same server snapshot.
-        $taxRows=[];foreach(tamasyaCanonicalReportTransactionRows($pdo,$from,$to) as $r){
-            if((float)$r['Pajak']>0||$r['Status Pajak']!=='not_applicable')$taxRows[]=[
-                'Dokumen'=>$r['Dokumen'],'Tanggal'=>$r['Tanggal'],'Jenis'=>$r['Jenis'],'Kategori'=>$r['Kategori'],'Deskripsi'=>$r['Deskripsi'],'Nominal'=>$r['Nominal'],'DPP'=>$r['DPP']===null?null:($r['_isRevenueRefund']?-$r['DPP']:$r['DPP']),'Pajak'=>$r['Pajak']===null?null:($r['_isRevenueRefund']?-$r['Pajak']:$r['Pajak']),'Tarif Pajak'=>$r['Tarif Pajak'],'Status Pajak'=>$r['Status Pajak'],'Asal Record'=>$r['Asal Record']
-            ];
+        $built=tamasyaCanonicalReportFinancialFull($pdo,$from,$to);$summary=$built['summary'];$sheets=$built['sheets'];
+    } elseif($type==='owner_report'){
+        // Laporan gabungan untuk pemilik/bos: keuangan terperinci (penerimaan &
+        // pengeluaran, kas/bank, pajak, jurnal) sekaligus gaji beserta rincian
+        // potongan/tunjangan per karyawan, dalam satu snapshot yang sama.
+        $fin=tamasyaCanonicalReportFinancialFull($pdo,$from,$to);
+        $sal=tamasyaCanonicalReportSalarySheets($pdo,substr($from,0,7),substr($to,0,7));
+        $summary=$fin['summary'];
+        foreach(['Total Gaji Pokok'=>'Total Gaji Pokok','Total Tunjangan'=>'Total Tunjangan Gaji','Total Bonus'=>'Total Bonus Gaji','Total Potongan'=>'Total Potongan Gaji','Total Gaji Bersih'=>'Total Gaji Bersih','Jumlah Slip'=>'Jumlah Slip Gaji'] as $sk=>$dk){
+            $summary[$dk]=$sal['summary'][$sk];
         }
-        $sheets['Pajak']=$taxRows;
-        if(tamasyaCanonicalReportTableExists($pdo,'journal_entries')&&tamasyaCanonicalReportTableExists($pdo,'journal_lines')){
-            $sheets['Jurnal']=tamasyaCanonicalReportQuery($pdo,"SELECT je.entry_date AS Tanggal,je.transaction_id AS `Transaction ID`,je.description AS Deskripsi,jl.account_code AS `Kode Akun`,jl.account_name AS Akun,jl.debit AS Debit,jl.credit AS Kredit FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE je.entry_date>=? AND je.entry_date<=? ORDER BY je.entry_date,je.id,jl.id",[$from,$to]);
-        }
+        $sheets=$fin['sheets'];
+        $sheets['Gaji']=$sal['sheets']['Gaji'];
+        $sheets['Rincian Tunjangan']=$sal['sheets']['Rincian Tunjangan'];
+        $sheets['Rincian Potongan']=$sal['sheets']['Rincian Potongan'];
     } elseif($type==='transaction_register'||$type==='tax_ledger'||$type==='cash_bank'){
         $tx=tamasyaCanonicalReportTransactionRows($pdo,$from,$to);
         if($type==='transaction_register')$sheets['Transaksi']=tamasyaCanonicalReportPublicRows($tx);
@@ -227,7 +283,7 @@ function tamasyaCanonicalReportSnapshot(PDO $pdo,array $user,string $type,string
     } elseif($type==='shift'){
         $rows=tamasyaCanonicalReportQuery($pdo,"SELECT shiftDate AS Tanggal,shiftTime AS Shift,staffName AS Petugas,startingCash AS `Kas Awal`,expectedCash AS `Kas Seharusnya`,actualPhysicalCash AS `Kas Fisik`,variance AS Selisih,digitalRevenue AS `Transfer/QRIS`,transactionsCount AS `Jumlah Transaksi`,notes AS Catatan FROM shift_reports WHERE shiftDate>=? AND shiftDate<=? ORDER BY shiftDate,shiftTime,id",[$from,$to]);$summary=['Jumlah Shift'=>count($rows),'Total Selisih Kas'=>round(array_sum(array_map(fn($r)=>(float)$r['Selisih'],$rows)),2),'Penerimaan Digital'=>round(array_sum(array_map(fn($r)=>(float)$r['Transfer/QRIS'],$rows)),2)];$sheets['Shift']=$rows;
     } elseif($type==='salary'){
-        $fromP=substr($from,0,7);$toP=substr($to,0,7);$rows=tamasyaCanonicalReportQuery($pdo,"SELECT period AS Periode,staff_name AS Karyawan,basic_salary AS `Gaji Pokok`,allowances AS Tunjangan,bonus AS Bonus,deductions AS Potongan,net_salary AS `Gaji Bersih`,status AS Status,payment_method AS Metode,paid_at AS `Dibayar Pada` FROM salary_slips WHERE period>=? AND period<=? ORDER BY period,staff_name",[$fromP,$toP]);$summary=['Jumlah Slip'=>count($rows),'Total Gaji Bersih'=>round(array_sum(array_map(fn($r)=>(float)$r['Gaji Bersih'],$rows)),2)];$sheets['Gaji']=$rows;
+        $built=tamasyaCanonicalReportSalarySheets($pdo,substr($from,0,7),substr($to,0,7));$summary=$built['summary'];$sheets=$built['sheets'];
     } elseif($type==='attendance'){
         $rows=tamasyaCanonicalReportQuery($pdo,"SELECT a.date AS Tanggal,COALESCE(a.staff_name,s.name,a.staff_id) AS Karyawan,a.clock_in AS Masuk,a.clock_out AS Pulang,a.status AS Status,a.method AS Metode,a.location AS Lokasi,a.notes AS Catatan FROM attendance a LEFT JOIN staff s ON s.id=a.staff_id WHERE a.date>=? AND a.date<=? ORDER BY a.date,a.staff_id",[$from,$to]);$summary=['Jumlah Catatan'=>count($rows)];$sheets['Absensi']=$rows;
     } elseif($type==='inventory'){
@@ -452,4 +508,17 @@ function tamasyaPhpMailWithAttachments(string $to,string $subject,string $html,a
     $mime=tamasyaBuildMimeMessage($html,$attachments);
     $headers="From: {$from}\r\nReply-To: {$from}\r\nMIME-Version: 1.0\r\nContent-Type: {$mime['contentType']}\r\nX-Mailer: TAMASYA-Canonical-Report";
     return @mail($to,$subject,$mime['body'],$headers);
+}
+
+/** EML-02: cek apakah email laporan untuk operation ID ini sudah pernah dikirim
+ * (dedup idempoten; gagal-aman ke false bila tabel audit tidak tersedia). */
+function tamasyaCanonicalReportEmailAlreadySent(PDO $pdo, string $operationId): bool {
+    if ($operationId === '') return false;
+    try {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM audit_logs WHERE action='Mengirim laporan resmi canonical' AND operation_id=?");
+        $stmt->execute([$operationId]);
+        return (int)$stmt->fetchColumn() > 0;
+    } catch (Throwable $ignored) {
+        return false;
+    }
 }

@@ -79,4 +79,5 @@ php tests/money-precision-regression.php
 php tests/database-tls-regression.php
 php tests/role-preset-regression.php
 php tests/dynamic-rbac-regression.php
-printf "All source checks and 58 regression suites passed.\n"
+php tests/aman-r21-regression.php
+printf "All source checks and 59 regression suites passed.\n"

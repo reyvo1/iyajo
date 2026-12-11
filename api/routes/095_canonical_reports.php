@@ -47,6 +47,14 @@ switch((string)$action){
             $type=trim((string)($input['type']??'financial_summary'));
             $from=trim((string)($input['from']??date('Y-m-01')));
             $to=trim((string)($input['to']??date('Y-m-d')));
+            // EML-02: operasi email laporan yang sama (operation ID identik,
+            // misalnya double-click/retry) tidak boleh mengirim dua kali.
+            $opId=trim((string)($GLOBALS['tamasya_request_operation_id']??''));
+            if($opId!==''&&function_exists('tamasyaCanonicalReportEmailAlreadySent')
+                &&tamasyaCanonicalReportEmailAlreadySent($pdo,$opId)){
+                echo tamasyaJsonEncode(['success'=>true,'duplicate'=>true,'message'=>'Email laporan untuk operation ini sudah dikirim sebelumnya (idempoten).']);
+                return;
+            }
             $formats=is_array($input['formats']??null)?$input['formats']:['pdf','xlsx'];
             $formats=array_values(array_unique(array_intersect(array_map('strtolower',$formats),['pdf','xlsx','csv'])));
             if(!$formats)$formats=['pdf','xlsx'];
@@ -56,7 +64,17 @@ switch((string)$action){
             $subject=$snapshot['meta']['propertyName'].' - '.$snapshot['meta']['reportLabel'].' - '.$from.' s/d '.$to;
             $confStmt=$pdo->query("SELECT * FROM config WHERE id='system_default' LIMIT 1");$conf=$confStmt?($confStmt->fetch(PDO::FETCH_ASSOC)?:[]):[];
             $sent=false;$method='';
-            if(trim((string)($conf['smtp_host']??''))!==''){$sent=sendSmtpMail($email,$subject,$body,$conf,$attachments);if($sent)$method='SMTP';}
+            if(trim((string)($conf['smtp_host']??''))!==''){
+                // EML-03: exception SMTP (koneksi/auth/starttls/DATA) tidak boleh
+                // lolos ke caller; tangkap di sini agar fallback mail() berjalan.
+                try{
+                    $sent=sendSmtpMail($email,$subject,$body,$conf,$attachments);if($sent)$method='SMTP';
+                }catch(Throwable $smtpFailure){
+                    $sent=false;
+                    $GLOBALS['tamasya_smtp_last']['fallback'] = 'php_mail';
+                    error_log('[canonical-report-email] SMTP exception, fallback PHP mail(): '.$smtpFailure->getMessage());
+                }
+            }
             if(!$sent){$sent=tamasyaPhpMailWithAttachments($email,$subject,$body,$attachments,$conf);if($sent)$method='PHP mail()';}
             $masked=function_exists('tamasyaMaskEmailAddress')?tamasyaMaskEmailAddress($email):preg_replace('/(^.).*(@.*$)/','$1***$2',$email);
             $eventId='report_email_'.substr(hash('sha256',(string)($GLOBALS['tamasya_request_operation_id']??'').$snapshot['meta']['reportId']),0,32);

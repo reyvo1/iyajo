@@ -111,7 +111,7 @@ switch ($action) {
                 $staffStmt=$pdo->prepare("SELECT id,name,status FROM staff WHERE id=? LIMIT 1 FOR UPDATE");
                 $staffStmt->execute([$staffId]);
                 $staffRow=$staffStmt->fetch(PDO::FETCH_ASSOC)?:null;
-                if(!$staffRow||($staffRow['status']??'')!=='active')throw new RuntimeException('Akun staf aktif tidak ditemukan.');
+                if(!$staffRow||($staffRow['status']??'')!=='active')throw new DomainException('Akun staf aktif tidak ditemukan.',409);
                 $staffName=(string)$staffRow['name'];
                 // Bukti biometrik membuktikan kehadiran saat ini. Tanggal/jam browser
                 // tidak boleh dipakai untuk membuat absensi biometrik historis.
@@ -278,21 +278,21 @@ switch ($action) {
                     $allowedKeys=['clockOut','method','biometricVerificationId','notes','location','latitude','longitude','locationAccuracy','locationCapturedAt','id','operationId'];
                     $unexpected=array_values(array_diff(array_keys((array)$input),$allowedKeys));
                     if($unexpected){
-                        throw new RuntimeException('Staf hanya dapat melakukan clock-out pada absensi sendiri; perubahan field lain wajib melalui Admin/Manager.');
+                        throw new DomainException('Staf hanya dapat melakukan clock-out pada absensi sendiri; perubahan field lain wajib melalui Admin/Manager.',403);
                     }
                     if (!$clockOutProvided || trim((string)$clockOut)==='') {
-                        throw new RuntimeException('Jam pulang tidak boleh dikosongkan oleh staf.');
+                        throw new DomainException('Jam pulang tidak boleh dikosongkan oleh staf.',409);
                     }
                     if ($existingClockOut!=='') {
-                        throw new RuntimeException('Absensi ini sudah memiliki jam pulang. Koreksi hanya dapat dilakukan Admin/Manager.');
+                        throw new DomainException('Absensi ini sudah memiliki jam pulang. Koreksi hanya dapat dilakukan Admin/Manager.',409);
                     }
                     // Browser clock-out normal hanya untuk shift hari ini/kemarin. Record lebih lama harus dikoreksi secara administratif.
                     $allowedDates=[date('Y-m-d'),date('Y-m-d',strtotime('-1 day'))];
                     if(!in_array((string)($att['date']??''),$allowedDates,true)){
-                        throw new RuntimeException('Absensi lama tidak dapat di-clock-out langsung. Minta Admin/Manager melakukan koreksi dengan alasan audit.');
+                        throw new DomainException('Absensi lama tidak dapat di-clock-out langsung. Minta Admin/Manager melakukan koreksi dengan alasan audit.',409);
                     }
                     if (!in_array($clockOutMethod,['fingerprint','face'],true) || $clockOutVerificationId==='') {
-                        throw new RuntimeException('Verifikasi fingerprint atau wajah wajib dilakukan sebelum absensi pulang.');
+                        throw new DomainException('Verifikasi fingerprint atau wajah wajib dilakukan sebelum absensi pulang.',409);
                     }
                     $clockOutVerification=tamasyaBiometricConsumeVerification($pdo,$clockOutVerificationId,(string)$att['staff_id'],$clockOutMethod);
                     $clockOutLocationEvidence=tamasyaAttendanceValidateLocationEvidence($input,$clockOutMethod);
@@ -306,7 +306,7 @@ switch ($action) {
                     // dibuktikan oleh verificationId clock-out. Wajib manual+alasan;
                     // jangan menerima ID biometrik sembarang sebagai bypass alasan.
                     if ($adminMetadataChange && ($clockOutMethod !== 'manual' || trim((string)$notes) === '')) {
-                        throw new RuntimeException('Koreksi status/lokasi absensi wajib override manual Admin/Manager dan memiliki alasan.');
+                        throw new DomainException('Koreksi status/lokasi absensi wajib override manual Admin/Manager dan memiliki alasan.',409);
                     }
                     if ($clockOutChanged && !($clockOutVerificationId!=='' && in_array($clockOutMethod,['fingerprint','face'],true))) {
                         if ($clockOutMethod !== 'manual' || trim((string)$notes) === '') {
@@ -562,7 +562,7 @@ switch ($action) {
                 echo json_encode(['success'=>false,'error'=>'Slip berstatus dibayar wajib mempunyai gaji bersih lebih dari nol. Simpan sebagai draft bila hanya untuk pengujian komponen.']);
                 break;
             }
-            if (isset($input['netSalary']) && !moneyMatches((float)$input['netSalary'], $netSalary)) {
+            if (isset($input['netSalary']) && !moneyMatches((float)$input['netSalary'], $netSalary, 0.01)) {
                 http_response_code(422);
                 echo json_encode(['success'=>false,'error'=>'Gaji bersih dari browser tidak sesuai perhitungan server.']);
                 break;
@@ -604,11 +604,11 @@ switch ($action) {
                     $paidChanged =
                         (string)($existingSlip['staff_id'] ?? '') !== $staffId ||
                         (string)($existingSlip['period'] ?? '') !== $period ||
-                        !moneyMatches((float)($existingSlip['basic_salary'] ?? 0), $basicSalary) ||
-                        !moneyMatches((float)($existingSlip['allowances'] ?? 0), $allowances) ||
-                        !moneyMatches((float)($existingSlip['deductions'] ?? 0), $deductions) ||
-                        !moneyMatches((float)($existingSlip['bonus'] ?? 0), $bonus) ||
-                        !moneyMatches((float)($existingSlip['net_salary'] ?? 0), $netSalary) ||
+                        !moneyMatches((float)($existingSlip['basic_salary'] ?? 0), $basicSalary, 0.01) ||
+                        !moneyMatches((float)($existingSlip['allowances'] ?? 0), $allowances, 0.01) ||
+                        !moneyMatches((float)($existingSlip['deductions'] ?? 0), $deductions, 0.01) ||
+                        !moneyMatches((float)($existingSlip['bonus'] ?? 0), $bonus, 0.01) ||
+                        !moneyMatches((float)($existingSlip['net_salary'] ?? 0), $netSalary, 0.01) ||
                         trim((string)($existingSlip['notes'] ?? '')) !== $notes ||
                         $existingAllowanceJson !== $detailedAllowances ||
                         $existingDeductionJson !== $detailedDeductions ||

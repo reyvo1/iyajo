@@ -23,6 +23,15 @@ for typ in catalog['types']:
  b=call('report_'+typ,'canonical-report&type='+typ+'&from=2026-01-01&to=2026-12-31',method='GET');reports[typ]=b
  (base/'logs'/('extended-report-'+typ+'.json')).write_text(json.dumps(b,ensure_ascii=False,indent=2),encoding='utf8')
 tax=reports['tax_ledger'];fin=reports['financial_summary']
+# Perkuat UAT: laporan gabungan owner_report wajib ada dan memuat sheet
+# keuangan (Transaksi/Kas&Pajak) sekaligus gaji + rincian potongan/tunjangan.
+own=reports.get('owner_report')
+own_sheets=own.get('sheets',{}) if isinstance(own,dict) else {}
+own_summary=own.get('summary',{}) if isinstance(own,dict) else {}
+check('Owner report composes financial and payroll sheets in one snapshot',
+      isinstance(own,dict) and all(k in own_sheets for k in ['Transaksi','Kas & Bank','Pajak','Gaji','Rincian Potongan','Rincian Tunjangan'])
+      and all(k in own_summary for k in ['Pendapatan Operasional Diakui','Beban Operasional Diakui','Total Potongan Gaji','Total Gaji Bersih']),
+      {'sheets':list(own_sheets.keys()),'summary':list(own_summary.keys())})
 # Fixtures include real booking/POS refund scenarios from the previous integration suite.
 expected=db("SELECT SUM(CASE WHEN type='income' THEN COALESCE(taxAmount,0) WHEN transactionKind IN ('refund','pos_refund') THEN -COALESCE(taxAmount,0) ELSE 0 END) tax FROM transactions WHERE date BETWEEN '2026-01-01' AND '2026-12-31'")[0]['tax']
 check('Tax ledger subtracts refund tax',abs(float(tax.get('summary',{}).get('Total Pajak',-1))-float(expected))<0.005,{'expected':expected,'actual':tax.get('summary')})

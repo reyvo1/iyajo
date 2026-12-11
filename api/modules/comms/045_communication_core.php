@@ -47,7 +47,7 @@ function tamasyaCommunicationAdapters(): array {
             $adapter=$ref->newInstance();
             $key=strtolower(trim($adapter->key()));
             if($key===''||!preg_match('/^[a-z][a-z0-9_]{1,63}$/',$key))continue;
-            if(isset($registry[$key]))throw new RuntimeException("Adapter komunikasi duplikat: {$key}");
+            if(isset($registry[$key]))throw new DomainException("Adapter komunikasi duplikat: {$key}", 409);
             $registry[$key]=$adapter;
         }catch(Throwable $e){error_log(clientExceptionMessage('[communication] adapter load failed',$e));}
     }
@@ -178,7 +178,7 @@ function tamasyaCommunicationClaimEvent(PDO $pdo,string $channelId,string $provi
                 ->execute([$id,$channelId,$providerEventId,$payloadHash]);
             if($owns)tamasyaFinancialCommit($pdo);return 'claimed';
         }
-        if(!hash_equals((string)($row['payload_hash']??''),$payloadHash))throw new RuntimeException('Event ID provider dipakai ulang dengan payload berbeda.');
+        if(!hash_equals((string)($row['payload_hash']??''),$payloadHash))throw new DomainException('Event ID provider dipakai ulang dengan payload berbeda.', 409);
         if((string)$row['status']==='completed'){if($owns)tamasyaFinancialCommit($pdo);return 'completed';}
         $updated=strtotime((string)($row['updated_at']??''))?:0;
         if((string)$row['status']==='processing'&&$updated>time()-120){if($owns)tamasyaFinancialCommit($pdo);return 'busy';}
@@ -193,7 +193,7 @@ function tamasyaCommunicationCompleteEvent(PDO $pdo,string $channelId,string $pr
         // event and make a replay eligible again.
         $stmt=$pdo->prepare("UPDATE communication_webhook_events SET status=?,last_error=?,processed_at=?,updated_at=CURRENT_TIMESTAMP WHERE channel_id=? AND provider_event_id=? AND status='processing'");
         $stmt->execute([$completed?'completed':'failed',$completed?null:substr((string)$error,0,500),$completed?date('Y-m-d H:i:s'):null,$channelId,$providerEventId]);
-        if($strict&&$stmt->rowCount()!==1)throw new RuntimeException('Klaim webhook tidak aktif saat finalisasi; hasil tidak boleh dilaporkan sukses.');
+        if($strict&&$stmt->rowCount()!==1)throw new DomainException('Klaim webhook tidak aktif saat finalisasi; hasil tidak boleh dilaporkan sukses.', 409);
     }catch(Throwable $e){
         // Legacy Telegram mirror stays best-effort; neutral webhooks need proof
         // of persisted completion before acknowledging their provider.
@@ -215,12 +215,12 @@ function tamasyaCommunicationMirrorTelegramEvent(PDO $pdo,array $update): void {
 function tamasyaCommunicationAssertPrivateOperationalContext(array $normalized, array $identity): void {
     $type = strtolower(trim((string)($normalized['conversationType'] ?? '')));
     if (!in_array($type, ['private', 'direct', 'dm'], true)) {
-        throw new RuntimeException('Perintah operasional hanya boleh melalui chat privat yang terverifikasi.');
+        throw new DomainException('Perintah operasional hanya boleh melalui chat privat yang terverifikasi.', 409);
     }
     $actual = trim((string)($normalized['providerConversationId'] ?? ''));
     $bound = trim((string)($identity['provider_conversation_id'] ?? ''));
     if ($actual === '' || $bound === '' || !hash_equals($bound, $actual)) {
-        throw new RuntimeException('Percakapan tidak cocok dengan binding staf. Hubungkan ulang melalui chat privat yang benar.');
+        throw new DomainException('Percakapan tidak cocok dengan binding staf. Hubungkan ulang melalui chat privat yang benar.', 409);
     }
 }
 
@@ -239,7 +239,7 @@ function tamasyaCommunicationParseCommand(array $normalized): array {
 function tamasyaCommunicationExecuteCommand(PDO $pdo,array $identity,array $parsed): array {
     $command=(string)($parsed['command']??'system.unknown');$args=(array)($parsed['arguments']??[]);
     $role=strtolower((string)($identity['role']??''));
-    if((string)($identity['staff_status']??'')!=='active')throw new RuntimeException('Akun staf tidak aktif.');
+    if((string)($identity['staff_status']??'')!=='active')throw new DomainException('Akun staf tidak aktif.', 409);
     if($command==='system.help')return [
         'success'=>true,'command'=>$command,'title'=>'Perintah TAMASYA',
         'text'=>"Perintah fondasi multi-channel yang tersedia:\n• kamar 101 — melihat status kamar\n• kamar kosong — daftar kamar tersedia\n\nTelegram tetap memakai seluruh menu operasional lama. Adapter baru ditambahkan bertahap melalui Communication Core.",
@@ -365,15 +365,30 @@ function tamasyaCommunicationProcessOutbox(PDO $pdo,int $limit=20,array $actor=[
         $pdo->beginTransaction();
         try{
             $lock=$pdo->prepare("SELECT * FROM communication_outbox WHERE id=? LIMIT 1 FOR UPDATE");$lock->execute([$row['id']]);$before=$lock->fetch(PDO::FETCH_ASSOC)?:null;
-            if(!$before||((string)($before['status']??''))!=='processing'||((int)($before['attempts']??0))!==$attemptNumber)throw new RuntimeException('Klaim outbox berubah sebelum finalisasi.');
+            if(!$before||((string)($before['status']??''))!=='processing'||((int)($before['attempts']??0))!==$attemptNumber)throw new DomainException('Klaim outbox berubah sebelum finalisasi.', 409);
+            if(!$delivered){
+                // TG-06: notifikasi in-app saat outbox gagal permanen, agar
+                // operator tahu ada pesan yang tidak terkirim (tidak hanya error_log).
+                try{
+                    $alertId=function_exists('generateServerId')?generateServerId('alert'):'alert_'.bin2hex(random_bytes(8));
+                    $pdo->prepare("INSERT INTO system_alerts (id,severity,source,title,message,created_at) VALUES (?,'warning','communication-outbox','Outbox komunikasi gagal permanen',?,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE message=VALUES(message),acknowledged_at=NULL,created_at=CURRENT_TIMESTAMP")
+                        ->execute([$alertId,substr('Penerima: '.$row['recipient_staff_id'].'; event: '.$row['event_type'].'; percobaan ke-'.$attemptNumber.'; error: '.substr($lastError,0,200),0,500)]);
+                }catch(Throwable $__alertIgnored){/* tabel system_alerts opsional */}
+            }
             foreach($attemptRows as $attemptRow){
                 $pdo->prepare("INSERT INTO communication_delivery_attempts(id,outbox_id,channel_id,provider_message_id,status,attempt_number,error_message,started_at,completed_at)
                     VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
                     ->execute([$attemptRow['id'],$row['id'],$attemptRow['channelId'],$attemptRow['providerMessageId'],$attemptRow['status'],$attemptNumber,$attemptRow['error']]);
             }
             $nextStatus=$delivered?'sent':($attemptNumber<3?'retry':'failed');
-            $pdo->prepare("UPDATE communication_outbox SET status=?,last_error=?,sent_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-                ->execute([$nextStatus,$delivered?null:substr($lastError,0,500),$delivered?date('Y-m-d H:i:s'):null,$row['id']]);
+            $nextScheduledAt=null;
+            if($nextStatus==='retry'){
+                // TG-06: backoff 1 menit untuk percobaan ke-2, 5 menit untuk ke-3
+                $delayMinutes=$attemptNumber===1?1:5;
+                $nextScheduledAt=date('Y-m-d H:i:s',time()+$delayMinutes*60);
+            }
+            $pdo->prepare("UPDATE communication_outbox SET status=?,last_error=?,sent_at=?,scheduled_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+                ->execute([$nextStatus,$delivered?null:substr($lastError,0,500),$delivered?date('Y-m-d H:i:s'):null,$nextScheduledAt,$row['id']]);
             $afterStmt=$pdo->prepare("SELECT * FROM communication_outbox WHERE id=? LIMIT 1");$afterStmt->execute([$row['id']]);$after=$afterStmt->fetch(PDO::FETCH_ASSOC)?:[];
             writeRequiredEnterpriseAudit($pdo,$actor,$delivered?'Mengirim outbox komunikasi':'Mencatat kegagalan outbox komunikasi','communication_outbox',(string)$row['id'],tamasyaAuditAttemptSnapshot($before),tamasyaAuditAttemptSnapshot($after),'communication_worker');
             tamasyaFinancialCommit($pdo);
@@ -385,11 +400,11 @@ function tamasyaCommunicationProcessOutbox(PDO $pdo,int $limit=20,array $actor=[
 
 function tamasyaCommunicationCreateBindingCode(PDO $pdo,string $channelId,string $staffId,string $createdBy): array {
     $channel=tamasyaCommunicationGetChannel($pdo,$channelId,false);
-    if(!$channel||empty($channel['enabled'])||empty($channel['inbound_enabled']))throw new RuntimeException('Channel inbound belum aktif.');
+    if(!$channel||empty($channel['enabled'])||empty($channel['inbound_enabled']))throw new DomainException('Channel inbound belum aktif.');
     $adapter=tamasyaCommunicationAdapter((string)$channel['provider_key']);
-    if(!$adapter||empty($adapter->capabilities()['inboundWebhook']))throw new RuntimeException('Adapter tidak mendukung binding melalui webhook.');
+    if(!$adapter||empty($adapter->capabilities()['inboundWebhook']))throw new DomainException('Adapter tidak mendukung binding melalui webhook.', 409);
     $stmt=$pdo->prepare("SELECT id,name,status FROM staff WHERE id=? LIMIT 1");$stmt->execute([$staffId]);$staff=$stmt->fetch(PDO::FETCH_ASSOC);
-    if(!$staff||(string)$staff['status']!=='active')throw new RuntimeException('Staf aktif tidak ditemukan.');
+    if(!$staff||(string)$staff['status']!=='active')throw new DomainException('Staf aktif tidak ditemukan.', 409);
     $alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';$code='';
     for($i=0;$i<8;$i++)$code.=$alphabet[random_int(0,strlen($alphabet)-1)];
     $hash=hash('sha256',strtoupper($code));$id=function_exists('generateServerId')?generateServerId('bindcode'):'bindcode_'.bin2hex(random_bytes(12));
@@ -405,13 +420,13 @@ function tamasyaCommunicationCreateBindingCode(PDO $pdo,string $channelId,string
  */
 function tamasyaCommunicationAssertBindingOwnership(?array $providerRecord, ?array $staffRecord, string $userId, string $staffId): ?array {
     if ($providerRecord && (string)$providerRecord['staff_id'] !== $staffId && (string)($providerRecord['status']??'active') !== 'revoked') {
-        throw new RuntimeException('Identitas provider sudah terikat ke staf lain; pencabutan eksplisit wajib.');
+        throw new DomainException('Identitas provider sudah terikat ke staf lain; pencabutan eksplisit wajib.', 409);
     }
     if ($staffRecord && (string)$staffRecord['provider_user_id'] !== $userId && (string)($staffRecord['status']??'active') !== 'revoked') {
-        throw new RuntimeException('Staf sudah memiliki binding provider berbeda; cabut binding lama terlebih dahulu.');
+        throw new DomainException('Staf sudah memiliki binding provider berbeda; cabut binding lama terlebih dahulu.', 409);
     }
     if ($providerRecord && $staffRecord && (string)$providerRecord['id'] !== (string)$staffRecord['id']) {
-        throw new RuntimeException('Dua binding terpisah saling bertabrakan; perlu rekonsiliasi Admin.');
+        throw new DomainException('Dua binding terpisah saling bertabrakan; perlu rekonsiliasi Admin.', 409);
     }
     return $providerRecord ?: $staffRecord;
 }
@@ -423,9 +438,9 @@ function tamasyaCommunicationBindIdentityWithCode(PDO $pdo,string $channelId,str
     try{
         $stmt=$pdo->prepare("SELECT * FROM communication_binding_codes WHERE channel_id=? AND code_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP LIMIT 1 FOR UPDATE");
         $stmt->execute([$channelId,$hash]);$bindingCode=$stmt->fetch(PDO::FETCH_ASSOC);
-        if(!$bindingCode)throw new RuntimeException('Kode binding tidak ditemukan, sudah digunakan, atau kedaluwarsa.');
+        if(!$bindingCode)throw new DomainException('Kode binding tidak ditemukan, sudah digunakan, atau kedaluwarsa.', 409);
         $staffStmt=$pdo->prepare("SELECT id,name,role,status FROM staff WHERE id=? LIMIT 1 FOR UPDATE");$staffStmt->execute([$bindingCode['staff_id']]);$staff=$staffStmt->fetch(PDO::FETCH_ASSOC);
-        if(!$staff||(string)$staff['status']!=='active')throw new RuntimeException('Akun staf tidak aktif.');
+        if(!$staff||(string)$staff['status']!=='active')throw new DomainException('Akun staf tidak aktif.', 409);
         // The unique constraints uq_comm_identity_provider and uq_comm_identity_staff
         // are separate. Lock and check *both* mappings before any upsert.
         $providerLookup=$pdo->prepare('SELECT * FROM communication_identities WHERE channel_id=? AND provider_user_id=? LIMIT 1 FOR UPDATE');
@@ -452,7 +467,7 @@ function tamasyaCommunicationBindIdentityWithCode(PDO $pdo,string $channelId,str
         }
         $consumeCode=$pdo->prepare("UPDATE communication_binding_codes SET used_at=CURRENT_TIMESTAMP,used_provider_user_id=? WHERE id=? AND used_at IS NULL");
         $consumeCode->execute([$providerUserId,$bindingCode['id']]);
-        if($consumeCode->rowCount()!==1)throw new RuntimeException('Kode binding sudah digunakan oleh proses lain.');
+        if($consumeCode->rowCount()!==1)throw new DomainException('Kode binding sudah digunakan oleh proses lain.', 409);
         $afterStmt=$pdo->prepare("SELECT * FROM communication_identities WHERE id=? LIMIT 1");$afterStmt->execute([$identityId]);$afterIdentity=$afterStmt->fetch(PDO::FETCH_ASSOC)?:[];
         if($owns)tamasyaFinancialCommit($pdo);
         return ['identityId'=>$identityId,'staffId'=>$staff['id'],'staffName'=>$staff['name'],'role'=>$staff['role'],'beforeIdentity'=>$existing?:null,'afterIdentity'=>$afterIdentity];
@@ -463,8 +478,8 @@ function tamasyaCommunicationUnbindIdentity(PDO $pdo,string $identityId,array $a
     $owns=!$pdo->inTransaction();if($owns)$pdo->beginTransaction();
     try{
         $stmt=$pdo->prepare("SELECT * FROM communication_identities WHERE id=? LIMIT 1 FOR UPDATE");$stmt->execute([$identityId]);$row=$stmt->fetch(PDO::FETCH_ASSOC);
-        if(!$row)throw new RuntimeException('Binding tidak ditemukan.');
-        if((string)$row['channel_id']==='channel_telegram_main')throw new RuntimeException('Binding Telegram dicabut melalui menu Karyawan agar tabel kompatibilitas tetap konsisten.');
+        if(!$row)throw new DomainException('Binding tidak ditemukan.', 409);
+        if((string)$row['channel_id']==='channel_telegram_main')throw new DomainException('Binding Telegram dicabut melalui menu Karyawan agar tabel kompatibilitas tetap konsisten.', 409);
         $pdo->prepare("UPDATE communication_identities SET status='revoked',updated_at=CURRENT_TIMESTAMP WHERE id=?")->execute([$identityId]);
         if($owns)tamasyaFinancialCommit($pdo);
     }catch(Throwable $e){if($owns&&$pdo->inTransaction())$pdo->rollBack();throw $e;}

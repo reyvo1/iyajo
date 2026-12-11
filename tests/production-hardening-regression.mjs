@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import vm from 'node:vm';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 const root=new URL('../',import.meta.url);
+const rootDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const read=p=>fs.readFileSync(new URL(p,root),'utf8');
-const policy=createRequire(import.meta.url)(new URL('assets/pos-business-date-policy.js',root).pathname);
+const policy=createRequire(import.meta.url)(path.join(rootDir,'assets/pos-business-date-policy.js'));
 let passed=0;
 const test=(name,fn)=>{fn();passed++;console.log('PASS '+name);};
 test('WITA month start before 08:00 never leaks UTC previous month',()=>{

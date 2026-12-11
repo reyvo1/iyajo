@@ -8,6 +8,18 @@ error_reporting(E_ALL);ini_set('display_errors','0');ini_set('log_errors','1');
 // Load .env first so CRON_SECRET works on shared hosting without terminal/runtime env injection.
 require_once __DIR__.'/database_bootstrap.php';
 require_once __DIR__.'/api/support/092_trusted_transport.php';
+// TG-07: samakan timezone PHP worker/cron dengan APP_TIMEZONE properti,
+// sehingga date() PHP dan NOW() DB tidak bisa beda zona.
+$tzFromEnv=trim((string)(getenv('APP_TIMEZONE')?:''));
+if($tzFromEnv!==''&&@date_default_timezone_set($tzFromEnv)){}
+elseif($tzFromEnv===''){
+    // Fallback: baca dari property_settings bila APP_TIMEZONE belum di-set di env.
+    try{
+        $__tzPdo=@new PDO('mysql:host='.trim((string)(getenv('DB_HOST')?:'127.0.0.1')).';dbname='.trim((string)(getenv('DB_NAME')?:'')),trim((string)(getenv('DB_USER')?:'')),trim((string)(getenv('DB_PASSWORD')?:'')));
+        if($__tzPdo){$__tzRow=$__tzPdo->query("SELECT timezone FROM property_settings WHERE id='system_default' LIMIT 1")->fetch(PDO::FETCH_ASSOC);if($__tzRow&&trim((string)$__tzRow['timezone'])!=='')date_default_timezone_set(trim((string)$__tzRow['timezone']));}
+        unset($__tzPdo);
+    }catch(Throwable $__tzIgnored){}
+}
 $isCli=PHP_SAPI==='cli';$cronSecret=(string)(getenv('CRON_SECRET')?:'');
 if(!$isCli){
     $httpsActive=tamasyaProtectedEndpointUsesHttps($_SERVER,(string)(getenv('TAMASYA_TRUSTED_PROXY_IPS')?:''));
