@@ -89,6 +89,36 @@ if staff:
     check('Paid salary retry does not duplicate financial transaction',int(db("SELECT COUNT(*) n FROM transactions WHERE sourceEntity='salary_slip' AND sourceEntityId=?",[slip_id])[0]['n'])==1)
     check('Paid salary transaction has balanced journal',not db("SELECT j.id FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id WHERE j.transaction_id=(SELECT id FROM transactions WHERE sourceEntity='salary_slip' AND sourceEntityId=? LIMIT 1) GROUP BY j.id HAVING ABS(SUM(l.debit)-SUM(l.credit))>0.001",[slip_id]))
 
+    # Perkuat UAT: laporan resmi (salary & owner_report) wajib menampilkan
+    # komponen potongan PERSIS seperti yang diinput pada slip (Potongan UAT 50.000),
+    # baik sebagai baris rincian maupun keterangan inline di baris karyawan.
+    from_date=period+'-01'
+    sal_status,sal_rep=request('canonical-report&type=salary&from='+from_date+'&to='+today)
+    sal_sheets=sal_rep.get('sheets',{}) if isinstance(sal_rep,dict) else {}
+    ded_rows=sal_sheets.get('Rincian Potongan',[]) if isinstance(sal_sheets,dict) else []
+    check('Salary report exposes the exact inputted deduction component per employee',
+          sal_status==200 and any(str(r.get('Karyawan'))=='EFC Workforce Staff' and str(r.get('Komponen'))=='Potongan UAT' and abs(float(r.get('Nominal') or 0)-50000)<0.005 for r in ded_rows),
+          {'status':sal_status,'rows':ded_rows})
+    gaji_rows=sal_sheets.get('Gaji',[]) if isinstance(sal_sheets,dict) else []
+    gaji_row=next((r for r in gaji_rows if str(r.get('Karyawan'))=='EFC Workforce Staff'),{})
+    check('Salary main row carries inline deduction description matching the slip input',
+          'Potongan UAT: 50.000' in str(gaji_row.get('Rincian Potongan','')),
+          {'gaji':gaji_row})
+    owner_status,owner_rep=request('canonical-report&type=owner_report&from='+from_date+'&to='+today)
+    osh=owner_rep.get('sheets',{}) if isinstance(owner_rep,dict) else {}
+    osum=owner_rep.get('summary',{}) if isinstance(owner_rep,dict) else {}
+    check('Owner report composes financial sheets and payroll detail in one snapshot',
+          owner_status==200 and all(k in osh for k in ['Transaksi','Kas & Bank','Gaji','Rincian Potongan','Rincian Tunjangan'])
+          and all(k in osum for k in ['Pendapatan Operasional Diakui','Beban Operasional Diakui','Total Potongan Gaji','Total Gaji Bersih']),
+          {'status':owner_status,'sheets':list(osh.keys()),'summary':list(osum.keys())})
+    o_ded=osh.get('Rincian Potongan',[]) if isinstance(osh,dict) else []
+    check('Owner report carries the exact inputted deduction for the employee',
+          any(str(r.get('Karyawan'))=='EFC Workforce Staff' and str(r.get('Komponen'))=='Potongan UAT' and abs(float(r.get('Nominal') or 0)-50000)<0.005 for r in o_ded),
+          {'rows':o_ded})
+    check('Owner report payroll deduction total includes the inputted slip deduction',
+          abs(float(osum.get('Total Potongan Gaji') or 0))>=50000-0.005,
+          {'totalPotongan':osum.get('Total Potongan Gaji')})
+
     # Root-cause guard: a live cash expense may not make the physical drawer negative.
     shift_id,available_cash=open_shift_cash_available()
     check('Payroll overdraw UAT has a real open shift cash balance',bool(shift_id) and available_cash is not None and available_cash>=0,{'shiftId':shift_id,'availableCash':available_cash})

@@ -1342,8 +1342,8 @@ Nomor kamar operasional hanya ditampilkan setelah akun staf terhubung.";
                     $id=trim(substr($callbackData,4));
                     try{
                         $pdo->beginTransaction();claimTelegramMutation($pdo,$telegramCallbackOperationId,$loggedInStaff['id'],'guest_service_request',$id,['action'=>'assigned','id'=>$id],'callback');
-                        $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new RuntimeException('Permintaan tamu tidak ditemukan.');$state=strtolower((string)($current['status']??''));$assignee=trim((string)($current['assigned_to']??''));
-                        if($state!=='open'){if($assignee!==''&&$assignee!==(string)$loggedInStaff['id'])throw new RuntimeException('Permintaan sudah diambil staf lain.');throw new TelegramDuplicateOperationException('Permintaan ini sudah diproses.');}
+                        $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new DomainException('Permintaan tamu tidak ditemukan.',409);$state=strtolower((string)($current['status']??''));$assignee=trim((string)($current['assigned_to']??''));
+                        if($state!=='open'){if($assignee!==''&&$assignee!==(string)$loggedInStaff['id'])throw new DomainException('Permintaan sudah diambil staf lain.',409);throw new TelegramDuplicateOperationException('Permintaan ini sudah diproses.');}
                         $result=tamasyaProgressGuestServiceRequest($pdo,$loggedInStaff,$id,'assigned',(string)$loggedInStaff['id'],'telegram-guest-service');completeTelegramMutation($pdo,$telegramCallbackOperationId,['id'=>$id,'status'=>'assigned']);bumpServerRevision($pdo);tamasyaFinancialCommit($pdo);
                         $view=$buildTelegramGuestServiceDetail($pdo,$loggedInStaff,$id);$replyText="✅ *PERMINTAAN DIAMBIL*\n\n".$view['text'];$replyMarkup=$view['markup'];$alertText='Permintaan diambil';
                     }catch(TelegramDuplicateOperationException $duplicate){if($pdo->inTransaction())$pdo->rollBack();$view=$buildTelegramGuestServiceDetail($pdo,$loggedInStaff,$id);$replyText="ℹ️ Permintaan sudah diproses.\n\n".$view['text'];$replyMarkup=$view['markup'];$alertText='Sudah diproses';}
@@ -1352,9 +1352,9 @@ Nomor kamar operasional hanya ditampilkan setelah akun staf terhubung.";
                     $id=trim(substr($callbackData,4));
                     try{
                         $pdo->beginTransaction();claimTelegramMutation($pdo,$telegramCallbackOperationId,$loggedInStaff['id'],'guest_service_request',$id,['action'=>'in_progress','id'=>$id],'callback');
-                        $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new RuntimeException('Permintaan tamu tidak ditemukan.');$state=strtolower((string)($current['status']??''));$assignee=trim((string)($current['assigned_to']??''));$role=strtolower((string)$loggedInStaff['role']);
-                        if(in_array($state,['fulfilled','cancelled'],true))throw new RuntimeException('Permintaan sudah selesai/terminal.');
-                        if($assignee!==''&&$assignee!==(string)$loggedInStaff['id']&&!hasCapability($loggedInStaff,'perform_housekeeping',['admin','manager']))throw new RuntimeException('Permintaan ini sudah ditugaskan ke staf lain.');
+                        $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new DomainException('Permintaan tamu tidak ditemukan.',409);$state=strtolower((string)($current['status']??''));$assignee=trim((string)($current['assigned_to']??''));$role=strtolower((string)$loggedInStaff['role']);
+                        if(in_array($state,['fulfilled','cancelled'],true))throw new DomainException('Permintaan sudah selesai/terminal.',409);
+                        if($assignee!==''&&$assignee!==(string)$loggedInStaff['id']&&!hasCapability($loggedInStaff,'perform_housekeeping',['admin','manager']))throw new DomainException('Permintaan ini sudah ditugaskan ke staf lain.',409);
                         $result=tamasyaProgressGuestServiceRequest($pdo,$loggedInStaff,$id,'in_progress',(string)$loggedInStaff['id'],'telegram-guest-service');completeTelegramMutation($pdo,$telegramCallbackOperationId,['id'=>$id,'status'=>'in_progress']);bumpServerRevision($pdo);tamasyaFinancialCommit($pdo);
                         $view=$buildTelegramGuestServiceDetail($pdo,$loggedInStaff,$id);$replyText="▶️ *PERMINTAAN MULAI DIKERJAKAN*\n\n".$view['text'];$replyMarkup=$view['markup'];$alertText='Mulai dikerjakan';
                     }catch(TelegramDuplicateOperationException $duplicate){if($pdo->inTransaction())$pdo->rollBack();$view=$buildTelegramGuestServiceDetail($pdo,$loggedInStaff,$id);$replyText="ℹ️ Tindakan ini sudah diproses.\n\n".$view['text'];$replyMarkup=$view['markup'];$alertText='Sudah diproses';}
@@ -2626,11 +2626,11 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                 } elseif (str_starts_with($callbackData,'r_checkout_nego:')) {
                     try{
                         $parts=explode(':',$callbackData);$ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
-                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||($ctx['roomNumber']??'')!==($parts[1]??'')||!hash_equals((string)($ctx['negotiationNonce']??''),$parts[2]??'')||($ctx['expiresAt']??0)<time())throw new RuntimeException('Pilihan nego kedaluwarsa. Buka ulang checkout.');
+                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||($ctx['roomNumber']??'')!==($parts[1]??'')||!hash_equals((string)($ctx['negotiationNonce']??''),$parts[2]??'')||($ctx['expiresAt']??0)<time())throw new DomainException('Pilihan nego kedaluwarsa. Buka ulang checkout.',409);
                         $q=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND status='active' LIMIT 1");$q->execute([$ctx['bookingId']]);$booking=$q->fetch(PDO::FETCH_ASSOC);
-                        if(!$booking)throw new RuntimeException('Booking aktif tidak ditemukan.');
+                        if(!$booking)throw new DomainException('Booking aktif tidak ditemukan.',409);
                         $quote=tamasyaBookingNegotiationQuote($pdo,$booking);
-                        if($quote['roomBalance']<=0)throw new RuntimeException('Biaya kamar/perpanjangan sudah lunas; tidak ada biaya kamar yang bisa dinego.');
+                        if($quote['roomBalance']<=0)throw new DomainException('Biaya kamar/perpanjangan sudah lunas; tidak ada biaya kamar yang bisa dinego.',409);
                         unset($quote['components'],$quote['paid']);
                         $draft=['flow'=>'checkout_negotiation','nonce'=>$parts[2],'expiresAt'=>time()+900,'quote'=>$quote,'checkout'=>$ctx];
                         $pdo->prepare("UPDATE staff SET telegram_state='waiting_for_checkout_nego_amount',telegram_context=? WHERE id=?")->execute([json_encode($draft,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$loggedInStaff['id']]);
@@ -2640,7 +2640,7 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                 } elseif (str_starts_with($callbackData,'r_checkout_nego_save:')) {
                     try{
                         $nonce=substr($callbackData,strlen('r_checkout_nego_save:'));$ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
-                        if(($loggedInStaff['telegram_state']??'')!=='waiting_for_checkout_nego_confirmation'||!is_array($ctx)||($ctx['flow']??'')!=='checkout_negotiation'||!hash_equals((string)($ctx['nonce']??''),$nonce)||($ctx['expiresAt']??0)<time())throw new RuntimeException('Konfirmasi nego kedaluwarsa. Buka ulang checkout.');
+                        if(($loggedInStaff['telegram_state']??'')!=='waiting_for_checkout_nego_confirmation'||!is_array($ctx)||($ctx['flow']??'')!=='checkout_negotiation'||!hash_equals((string)($ctx['nonce']??''),$nonce)||($ctx['expiresAt']??0)<time())throw new DomainException('Konfirmasi nego kedaluwarsa. Buka ulang checkout.',409);
                         $payload=['finalTotal'=>$ctx['finalTotal'],'reason'=>$ctx['reason'],'quoteToken'=>$ctx['quote']['quoteToken']];
                         $result=tamasyaApplyBookingNegotiatedPrice($pdo,$loggedInStaff,$ctx['quote']['bookingId'],$payload,'telegram',telegramScopedOperationId('nego_'.$loggedInStaff['id'].'_'.$nonce,'checkout-price',$payload));
                         $c=$ctx['checkout'];$step=prepareTelegramCheckoutFinancialStep($pdo,$loggedInStaff,$result['booking'],$c['keyDisposition'],$c['keyReason'],isset($c['vacancyReportId'])?(string)$c['vacancyReportId']:null);
@@ -2668,7 +2668,7 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                     try {
                         $ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
                         $ctx=is_array($ctx)&&in_array(($ctx['flow']??''),['checkout_ready','checkout_payment'],true)&&(string)($ctx['roomNumber']??'')===$roomNumber?$ctx:[];
-                        if(!$ctx)throw new RuntimeException('Konfirmasi checkout kedaluwarsa. Buka ulang checkout.');
+                        if(!$ctx)throw new DomainException('Konfirmasi checkout kedaluwarsa. Buka ulang checkout.',409);
                         $result = finalizeTelegramCheckout($pdo,$loggedInStaff,$roomNumber,$telegramCallbackOperationId,null,null,
                             (string)($ctx['keyDisposition']??'unknown'),(string)($ctx['keyReason']??''),isset($ctx['vacancyReportId'])?(string)$ctx['vacancyReportId']:null,'settle_now','',null,$ctx);
                         $booking = $result['booking'];
@@ -2708,9 +2708,7 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                     $roomNumber=trim((string)(explode(':',$callbackData,2)[1]??''));
                     try{
                         $ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
-                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||(string)($ctx['roomNumber']??'')!==$roomNumber||empty($ctx['vacancyReportId'])){
-                            throw new RuntimeException('Pilihan checkout operasional sudah kedaluwarsa atau tidak memiliki laporan kamar kosong.');
-                        }
+                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||(string)($ctx['roomNumber']??'')!==$roomNumber||empty($ctx['vacancyReportId']))throw new DomainException('Pilihan checkout operasional sudah kedaluwarsa atau tidak memiliki laporan kamar kosong.',409);
                         $result=finalizeTelegramCheckout($pdo,$loggedInStaff,$roomNumber,$telegramCallbackOperationId,null,null,
                             (string)($ctx['keyDisposition']??'unknown'),(string)($ctx['keyReason']??''),(string)$ctx['vacancyReportId'],'defer',
                             'Tamu ditemukan sudah meninggalkan kamar; sisa tagihan dicatat sebagai piutang dan ditindaklanjuti shift aktif.');
@@ -2723,15 +2721,13 @@ Tidak ada kamar yang benar-benar tersedia secara operasional untuk dijual saat i
                     $roomNumber=trim((string)(explode(':',$callbackData,2)[1]??''));
                     try{
                         $ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
-                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||(string)($ctx['roomNumber']??'')!==$roomNumber){
-                            throw new RuntimeException('Pilihan split sudah kedaluwarsa. Buka kembali menu checkout.');
-                        }
+                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_payment'||(string)($ctx['roomNumber']??'')!==$roomNumber)throw new DomainException('Pilihan split sudah kedaluwarsa. Buka kembali menu checkout.',409);
                         $stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1");
                         $stmt->execute([(string)($ctx['bookingId']??''),$roomNumber]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);
-                        if(!$booking)throw new RuntimeException('Booking aktif tidak ditemukan.');
+                        if(!$booking)throw new DomainException('Booking aktif tidak ditemukan.',409);
                         $ledger=bookingLedgerTotals($pdo,(string)$booking['id']);
                         $remaining=max(0.0,round((float)$booking['totalAmount']-(float)$ledger['net'],2));
-                        if($remaining<=0.01)throw new RuntimeException('Booking sudah lunas; split tidak diperlukan.');
+                        if($remaining<=0.01)throw new DomainException('Booking sudah lunas; split tidak diperlukan.',409);
                         $ctx['remaining']=$remaining;
                         $pdo->prepare("UPDATE staff SET telegram_state='waiting_for_checkout_split_cash',telegram_context=? WHERE id=?")
                             ->execute([json_encode($ctx,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$loggedInStaff['id']]);
@@ -2746,9 +2742,7 @@ Ketik bagian *Tunai* saja. Contoh: `40000`. Sisa otomatis menjadi Transfer/QRIS.
                     $parts=explode(':',$callbackData,3);$roomNumber=trim((string)($parts[1]??''));$key=trim((string)($parts[2]??''));
                     try{
                         $ctx=json_decode((string)($loggedInStaff['telegram_context']??''),true);
-                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_split_bank'||(string)($ctx['roomNumber']??'')!==$roomNumber){
-                            throw new RuntimeException('Pilihan akun split sudah kedaluwarsa. Buka kembali menu checkout.');
-                        }
+                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_split_bank'||(string)($ctx['roomNumber']??'')!==$roomNumber)throw new DomainException('Pilihan akun split sudah kedaluwarsa. Buka kembali menu checkout.',409);
                         $mapped=$ctx['bankMap'][$key]??null;
                         if(!is_array($mapped)||empty($mapped['id']))throw new InvalidArgumentException('Akun split tidak valid.');
                         $bankId=(string)$mapped['id'];
@@ -2782,7 +2776,7 @@ Ketik bagian *Tunai* saja. Contoh: `40000`. Sisa otomatis menjadi Transfer/QRIS.
                     try {
                         $ctx = json_decode((string)($loggedInStaff['telegram_context'] ?? ''),true);
                         if (!is_array($ctx) || ($ctx['flow'] ?? '') !== 'checkout_payment' || (string)($ctx['roomNumber'] ?? '') !== $roomNumber) {
-                            throw new RuntimeException('Pilihan pembayaran sudah kedaluwarsa. Buka kembali menu checkout.');
+                            throw new DomainException('Pilihan pembayaran sudah kedaluwarsa. Buka kembali menu checkout.',409);
                         }
                         if ($mode === 'cash') {
                             $method = 'cash';
@@ -3147,7 +3141,7 @@ Tidak ada kamar kosong yang tersedia secara operasional untuk dipindahkan.',
                             $bookingKeyStmt=$pdo->prepare("SELECT * FROM bookings WHERE roomNumber=? AND status='active' ORDER BY actualCheckInAt DESC,checkIn DESC LIMIT 1");
                             $bookingKeyStmt->execute([$roomNumber]);
                             $transferBooking=$bookingKeyStmt->fetch(PDO::FETCH_ASSOC);
-                            if(!$transferBooking) throw new RuntimeException("Tidak ada booking aktif di Kamar {$roomNumber}.");
+                            if(!$transferBooking) throw new DomainException("Tidak ada booking aktif di Kamar {$roomNumber}.",409);
                             $keyContext=checkoutAccessSnapshot($pdo,$transferBooking,false);
                             if(!empty($keyContext['physicalOutstanding'])){
                                 $ctxJson=json_encode([
@@ -3415,7 +3409,7 @@ Tidak ada kamar kosong yang tersedia secara operasional untuk dipindahkan.',
                         try {
                             $validatedRoom = requireTelegramRoom($pdo,(string)$roomNumber,false);
                             if((string)$subId==='__room__'){
-                                throw new RuntimeException('Tombol pemasukan kamar lama sudah dinonaktifkan. Pembayaran kamar wajib melalui workflow Booking/Checkout agar folio, pajak, dan jurnal tetap sinkron. Jalankan /start untuk memuat menu terbaru.');
+                                throw new DomainException('Tombol pemasukan kamar lama sudah dinonaktifkan. Pembayaran kamar wajib melalui workflow Booking/Checkout agar folio, pajak, dan jurnal tetap sinkron. Jalankan /start untuk memuat menu terbaru.',409);
                             }else{
                                 $pair = requireTelegramFinancialCategoryPair($pdo,(string)$catId,(string)$subId,'income');
                                 $catRow = ['id'=>(string)$catId,'name'=>$pair['category_name'],'system_key'=>null];
@@ -4857,8 +4851,8 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                         $operationId=telegramScopedOperationId($telegramUpdateOperationId,'guest-service-complete',[$id,hash('sha256',$note)]);
                         try{
                             $pdo->beginTransaction();claimTelegramMutation($pdo,$operationId,$loggedInStaff['id'],'guest_service_request',$id,['action'=>'fulfilled','id'=>$id,'note'=>$note],'message');
-                            $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new RuntimeException('Permintaan tamu tidak ditemukan.');$role=strtolower((string)$loggedInStaff['role']);$assignee=trim((string)($current['assigned_to']??''));
-                            if($assignee!==''&&$assignee!==(string)$loggedInStaff['id']&&!hasCapability($loggedInStaff,'perform_housekeeping',['admin','manager','receptionist']))throw new RuntimeException('Permintaan ini ditugaskan ke staf lain.');
+                            $current=tamasyaGuestServiceRequestByIdentifier($pdo,$id,true);if(!$current)throw new DomainException('Permintaan tamu tidak ditemukan.',409);$role=strtolower((string)$loggedInStaff['role']);$assignee=trim((string)($current['assigned_to']??''));
+                            if($assignee!==''&&$assignee!==(string)$loggedInStaff['id']&&!hasCapability($loggedInStaff,'perform_housekeeping',['admin','manager','receptionist']))throw new DomainException('Permintaan ini ditugaskan ke staf lain.',409);
                             $result=tamasyaCloseGuestServiceRequest($pdo,$loggedInStaff,$id,'fulfilled',$note,'telegram-guest-service');completeTelegramMutation($pdo,$operationId,['id'=>$id,'status'=>'fulfilled']);$pdo->prepare("UPDATE staff SET telegram_state=NULL,telegram_context=NULL WHERE id=?")->execute([$loggedInStaff['id']]);bumpServerRevision($pdo);tamasyaFinancialCommit($pdo);
                             if(empty($result['idempotent'])&&!empty($result['request']))broadcastTelegramNotification($pdo,tamasyaGuestServiceTelegramMessage((array)$result['request'],'fulfilled',$loggedInStaff),false,'operations');
                             $replyText="✅ *PERMINTAAN TAMU SELESAI*\n\nCatatan: ".$telegramPlainText($note)."\n\nState aplikasi dan Telegram sudah menggunakan record Guest Service yang sama.";$replyMarkup=['inline_keyboard'=>[[['text'=>'🔔 Antrean Lain','callback_data'=>'gsm:p:1']],[['text'=>'⬅️ Menu Utama','callback_data'=>'main_menu']]]];
@@ -4871,7 +4865,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                     $roomNumber=trim((string)($ctx['roomNumber']??''));
                     try{
                         $damageDetail=tamasyaRequireTechnicalDamageDetail((string)$command,'Detail kerusakan Housekeeping');
-                        if($roomNumber==='')throw new RuntimeException('Konteks kamar Housekeeping sudah tidak valid.');
+                        if($roomNumber==='')throw new DomainException('Konteks kamar Housekeeping sudah tidak valid.',409);
                         $operationId=trim((string)($ctx['operationId']??''))?:telegramScopedOperationId($telegramUpdateOperationId,'housekeeping-damage-detail',[$roomNumber,hash('sha256',$damageDetail)]);
                         $pdo->beginTransaction();
                         claimTelegramMutation($pdo,$operationId,$loggedInStaff['id'],'rooms',$roomNumber,['action'=>'need_maintenance','room'=>$roomNumber,'damageDetail'=>$damageDetail],'message');
@@ -4899,7 +4893,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                     $roomNumber=trim((string)($ctx['roomNumber']??''));$key=trim((string)($ctx['keyObservation']??'unknown'));$condition=trim((string)($ctx['condition']??'belongings'));
                     try{
                         $belongingsDetail=tamasyaRequireLostFoundItemDetail((string)$command,'Detail barang Kamar Kosong');
-                        if($roomNumber==='')throw new RuntimeException('Konteks laporan kamar kosong sudah tidak valid.');
+                        if($roomNumber==='')throw new DomainException('Konteks laporan kamar kosong sudah tidak valid.',409);
                         if(($ctx['damageStatus']??'none')==='found'){
                             $ctx['belongingsDetail']=$belongingsDetail;
                             $pdo->prepare("UPDATE staff SET telegram_state='waiting_for_vacancy_damage_detail',telegram_context=? WHERE id=?")->execute([json_encode($ctx,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$loggedInStaff['id']]);
@@ -4929,7 +4923,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                     $belongings=trim((string)($ctx['belongingsDetail']??''))!==''?'found':'none';$belongingsDetail=trim((string)($ctx['belongingsDetail']??''));
                     try{
                         $damageDetail=tamasyaRequireTechnicalDamageDetail((string)$command,'Detail kerusakan Kamar Kosong');
-                        if($roomNumber==='')throw new RuntimeException('Konteks laporan kamar kosong sudah tidak valid.');
+                        if($roomNumber==='')throw new DomainException('Konteks laporan kamar kosong sudah tidak valid.',409);
                         $operationId=trim((string)($ctx['operationId']??''))?:telegramScopedOperationId($telegramUpdateOperationId,'vacancy-damage-detail',[$roomNumber,hash('sha256',$damageDetail)]);
                         $result=createOrRefreshRoomVacancyReport($pdo,$loggedInStaff,[
                             'roomNumber'=>$roomNumber,'operationId'=>$operationId,'keyObservation'=>$key,
@@ -4975,7 +4969,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                         $replyText="⚠️ Alasan minimal 5 karakter. Jelaskan mengapa kunci belum kembali atau tidak ditemukan.";
                         $replyMarkup=['inline_keyboard'=>[[['text'=>'❌ Batalkan','callback_data'=>'cancel_booking_process']]]];
                     }else{
-                        try{$stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1");$stmt->execute([$bookingId,$roomNumber]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);if(!$booking)throw new RuntimeException('Booking aktif tidak ditemukan.');
+                        try{$stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1");$stmt->execute([$bookingId,$roomNumber]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);if(!$booking)throw new DomainException('Booking aktif tidak ditemukan.',409);
                             $step=prepareTelegramCheckoutFinancialStep($pdo,$loggedInStaff,$booking,'missing',$reason,isset($ctx['vacancyReportId'])?(string)$ctx['vacancyReportId']:null);$replyText=$step['text'];$replyMarkup=$step['markup'];
                         }catch(Throwable $missingKeyError){$replyText='❌ '.clientExceptionMessage('Alasan kunci ditolak',$missingKeyError);$replyMarkup=['inline_keyboard'=>[[['text'=>'❌ Batalkan','callback_data'=>'cancel_booking_process']]]];}
                     }
@@ -4990,7 +4984,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                     }else{
                         try{
                             $stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1");$stmt->execute([$bookingId,$roomNumber]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);
-                            if(!$booking)throw new RuntimeException('Booking aktif tidak ditemukan.');
+                            if(!$booking)throw new DomainException('Booking aktif tidak ditemukan.',409);
                             $ledger=bookingLedgerTotals($pdo,$bookingId);$remaining=max(0.0,round((float)$booking['totalAmount']-(float)$ledger['net'],2));
                             if($splitCash<=0||$splitCash>=$remaining)throw new InvalidArgumentException('Bagian tunai harus lebih dari Rp0 dan lebih kecil dari sisa tagihan.');
                             $splitTransfer=round($remaining-$splitCash,2);
@@ -5001,7 +4995,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                                 $key=(string)count($bankMap);$bankMap[$key]=['id'=>(string)$account['id'],'method'=>$method,'name'=>(string)$account['name']];
                                 $buttons[]=[['text'=>($method==='qris'?'📱 QRIS · ':'🏦 Transfer · ').(string)$account['name'],'callback_data'=>'r_checkout_split_bank:'.$roomNumber.':'.$key]];
                             }
-                            if(!$bankMap)throw new RuntimeException('Tidak ada akun Transfer/QRIS aktif untuk bagian non-tunai.');
+                            if(!$bankMap)throw new DomainException('Tidak ada akun Transfer/QRIS aktif untuk bagian non-tunai.',409);
                             $ctx['flow']='checkout_split_bank';$ctx['splitCashAmount']=$splitCash;$ctx['splitTransferAmount']=$splitTransfer;$ctx['bankMap']=$bankMap;
                             $pdo->prepare("UPDATE staff SET telegram_state='waiting_for_checkout_split_bank',telegram_context=? WHERE id=?")
                                 ->execute([json_encode($ctx,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$loggedInStaff['id']]);
@@ -5018,7 +5012,7 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                     try{
                         $ctx=json_decode((string)$currentCtx,true);
                         tamasyaTelegramChargeAssertRole($loggedInStaff);
-                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_negotiation'||($ctx['expiresAt']??0)<time())throw new RuntimeException('Draft harga nego kedaluwarsa. Buka kembali checkout.');
+                        if(!is_array($ctx)||($ctx['flow']??'')!=='checkout_negotiation'||($ctx['expiresAt']??0)<time())throw new DomainException('Draft harga nego kedaluwarsa. Buka kembali checkout.',409);
                         if($currentState==='waiting_for_checkout_nego_amount'){
                             $amount=tamasyaTelegramParseMoney((string)$command);
                             // The figure is what the guest hands over now, so the booking
@@ -5027,9 +5021,9 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                             $negoCeiling=max(0.0,round((float)$ctx['quote']['totalAmount']-(float)$ctx['quote']['amountPaid'],2));
                             if($amount===null||$amount<=0||$amount<$negoFloor||$amount>$negoCeiling)throw new InvalidArgumentException('Uang yang dibayar sekarang harus antara Rp '.tamasyaTelegramFormatAmount($negoFloor).' dan Rp '.tamasyaTelegramFormatAmount($negoCeiling).'.');
                             $q=$pdo->prepare('SELECT * FROM bookings WHERE id=? LIMIT 1');$q->execute([$ctx['quote']['bookingId']]);$booking=$q->fetch(PDO::FETCH_ASSOC);
-                            if(!$booking)throw new RuntimeException('Booking tidak ditemukan.');
+                            if(!$booking)throw new DomainException('Booking tidak ditemukan.',409);
                             $fresh=tamasyaBookingNegotiationQuote($pdo,$booking);
-                            if(!hash_equals($fresh['quoteToken'],$ctx['quote']['quoteToken']))throw new RuntimeException('Tagihan berubah. Buka ulang checkout.');
+                            if(!hash_equals($fresh['quoteToken'],$ctx['quote']['quoteToken']))throw new DomainException('Tagihan berubah. Buka ulang checkout.',409);
                             $plan=tamasyaNegotiatedPricePlan($booking,$fresh['components'],$fresh['paid'],$fresh['amountPaid'],round($amount+(float)$fresh['amountPaid'],2));
                             $ctx['finalVatAmount']=$plan['vatAmount'];$ctx['finalTotal']=$amount;
                             $pdo->prepare("UPDATE staff SET telegram_state='waiting_for_checkout_nego_reason',telegram_context=? WHERE id=?")->execute([json_encode($ctx,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$loggedInStaff['id']]);
@@ -5062,8 +5056,8 @@ Peran akun Anda tidak lagi berhak melanjutkan proses Telegram ini. State lama te
                             $stmtBooking = $pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1 FOR UPDATE");
                             $stmtBooking->execute([$bookingId,$roomNumber]);
                             $booking = $stmtBooking->fetch(PDO::FETCH_ASSOC);
-                            if (!$booking) throw new RuntimeException('Booking aktif tidak ditemukan.');
-                            if (empty($booking['isOpenEnded'])) throw new RuntimeException('Booking ini bukan lagi durasi terbuka.');
+                            if (!$booking) throw new DomainException('Booking aktif tidak ditemukan.',409);
+                            if (empty($booking['isOpenEnded'])) throw new DomainException('Booking ini bukan lagi durasi terbuka.',409);
                             $beforeBooking=tamasyaBookingAuditSnapshot($booking);
                             $ledger = bookingLedgerTotals($pdo,$bookingId);
                             if ($actualTotal + 1.0 < $ledger['net']) {
@@ -5149,12 +5143,12 @@ Ketik kas awal berupa angka, misalnya `500000` atau `0`.";
                                 ],'message');
                                 $staffLock=$pdo->prepare("SELECT id,name FROM staff WHERE id=? LIMIT 1 FOR UPDATE");
                                 $staffLock->execute([(string)$loggedInStaff['id']]);
-                                if(!$staffLock->fetch(PDO::FETCH_ASSOC))throw new RuntimeException('Akun petugas utama tidak ditemukan.');
+                                if(!$staffLock->fetch(PDO::FETCH_ASSOC))throw new DomainException('Akun petugas utama tidak ditemukan.',409);
                                 $existing=getOpenShiftForStaff($pdo,(string)$loggedInStaff['id'],true);
                                 $createdShift=false;
                                 if($existing){
                                     $sameCompanion=trim((string)($existing['companion_staff_id']??''))===$companionId;
-                                    if((string)$existing['shift_time']!==$shiftTime||(string)$existing['shift_date']!==$shiftDate||!$sameCompanion)throw new RuntimeException('Akun sudah terikat pada shift terbuka yang berbeda.');
+                                    if((string)$existing['shift_time']!==$shiftTime||(string)$existing['shift_date']!==$shiftDate||!$sameCompanion)throw new DomainException('Akun sudah terikat pada shift terbuka yang berbeda.',409);
                                     $shiftSessionId=(string)$existing['id'];$startingCash=(float)$existing['opening_cash'];
                                     $companion=$companionId!==''?['id'=>$companionId,'name'=>$existing['companion_staff_name']]:null;
                                     $shiftAfter=$existing;
@@ -5217,7 +5211,7 @@ Ketik kas awal berupa angka, misalnya `500000` atau `0`.";
                             try{
                                 $fresh=getShiftFinancials($pdo,$loggedInStaff,$context['shiftTime']??'',$context['shiftDate']??'',$context['companionId']??'none',true,(string)($context['shiftId']??''));
                             }catch(Throwable $previewError){
-                                throw new RuntimeException('Perhitungan shift berubah/gagal. Buka ulang Tutup Shift.',0,$previewError);
+                                throw new DomainException('Perhitungan shift berubah/gagal. Buka ulang Tutup Shift.',409,$previewError);
                             }
                             $expectedCash=(float)$fresh['expectedCash'];$context['expectedCash']=$expectedCash;
                             $variance = $actualCash - $expectedCash;
@@ -6041,7 +6035,7 @@ Shift ditutup di database server dengan catatan Anda. Selisih: *{$result['varian
                     // Sesuai keputusan izin: penjualan ATAU rawat-inap; owner/finance tidak.
                     try {
                         $ctx = json_decode((string)$currentCtx, true);
-                        if (!is_array($ctx) || (int)($ctx['expiresAt'] ?? 0) < time()) throw new RuntimeException('Sesi kirim email sudah kedaluwarsa. Mulai ulang dari tombol kirim nota.');
+                        if (!is_array($ctx) || (int)($ctx['expiresAt'] ?? 0) < time()) throw new DomainException('Sesi kirim email sudah kedaluwarsa. Mulai ulang dari tombol kirim nota.',409);
                         if (hasCapability($loggedInStaff,'sell_room_access',['admin','manager','receptionist']) !== true
                             && hasCapability($loggedInStaff,'manage_stay_access',['admin','manager','receptionist']) !== true) {
                             throw new DomainException('Peran ini tidak berhak mengirim email resmi.',403);
@@ -6408,7 +6402,7 @@ Shift ditutup di database server dengan catatan Anda. Selisih: *{$result['varian
                             $bookingKeyStmt=$pdo->prepare("SELECT * FROM bookings WHERE roomNumber=? AND status='active' ORDER BY actualCheckInAt DESC,checkIn DESC LIMIT 1");
                             $bookingKeyStmt->execute([$roomNumber]);
                             $transferBooking=$bookingKeyStmt->fetch(PDO::FETCH_ASSOC);
-                            if(!$transferBooking)throw new RuntimeException("Tidak ada booking aktif di Kamar {$roomNumber}.");
+                            if(!$transferBooking)throw new DomainException("Tidak ada booking aktif di Kamar {$roomNumber}.",409);
                             $keyContext=checkoutAccessSnapshot($pdo,$transferBooking,false);
                             if(!empty($keyContext['physicalOutstanding'])){
                                 $ctxJson=json_encode([
@@ -6529,7 +6523,7 @@ Shift ditutup di database server dengan catatan Anda. Selisih: *{$result['varian
                                         $stmtCat=$pdo->prepare("SELECT * FROM categories WHERE id=? AND type='expense' AND is_active=1 LIMIT 1");
                                         $stmtCat->execute([$expenseCatId]);
                                         $catRow=$stmtCat->fetch(PDO::FETCH_ASSOC);
-                                        if (!$catRow) throw new RuntimeException('Kategori pengeluaran tidak ditemukan atau sudah tidak aktif.');
+                                        if (!$catRow) throw new DomainException('Kategori pengeluaran tidak ditemukan atau sudah tidak aktif.',409);
                                         $categoryName=(string)$catRow['name'];
                                         $subcategoryName=null;
                                     }

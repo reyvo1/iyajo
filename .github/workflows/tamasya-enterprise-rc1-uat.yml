@@ -129,6 +129,7 @@ jobs:
           node tests/ui-financial-logic-regression.mjs
           node tests/growth-ui-currency-regression.mjs
           php tests/finance-cash-tax-regression.php
+          php tests/canonical-owner-report-regression.php
           php tests/room-inclusive-pricing-regression.php
           php tests/universal-catalog-regression.php
           php tests/night-audit-mode-regression.php

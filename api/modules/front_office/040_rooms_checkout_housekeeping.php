@@ -491,7 +491,7 @@ function roomOperationalBlockerMessage(string $roomNumber, array $blockers): str
 
 function assertRoomCanBecomeAvailable(PDO $pdo, string $roomNumber, bool $forUpdate=true, string $excludeTaskId=''): array {
     $blockers=getRoomOperationalBlockers($pdo,$roomNumber,$forUpdate,$excludeTaskId);
-    if($blockers)throw new RuntimeException(roomOperationalBlockerMessage($roomNumber,$blockers));
+    if($blockers)throw new DomainException(roomOperationalBlockerMessage($roomNumber,$blockers),409);
     return $blockers;
 }
 
@@ -533,13 +533,13 @@ function lockAvailableRoomForNewBooking($pdo, $roomNumber) {
     $blockers=getRoomOperationalBlockers($pdo,$roomNumber,true);
     $derived=tamasyaDeriveRoomOperationalStatus($blockers);
     if($derived!=='available'){
-        throw new RuntimeException($blockers?roomOperationalBlockerMessage($roomNumber,$blockers):"Kamar {$roomNumber} belum tersedia secara operasional.");
+        throw new DomainException($blockers?roomOperationalBlockerMessage($roomNumber,$blockers):"Kamar {$roomNumber} belum tersedia secara operasional.",409);
     }
     // Self-heal only through the canonical reconciler; no caller is allowed to
     // choose a persisted room status independently from domain blockers.
     if(strtolower((string)($room['status']??''))!=='available'){
         $projection=tamasyaReconcileRoomOperationalProjection($pdo,['id'=>'projection-reconcile','name'=>'Projection Reconcile'],$roomNumber,'booking-room-lock');
-        if(($projection['roomStatus']??'')!=='available')throw new RuntimeException($blockers?roomOperationalBlockerMessage($roomNumber,$blockers):"Kamar {$roomNumber} belum tersedia secara operasional.");
+        if(($projection['roomStatus']??'')!=='available')throw new DomainException($blockers?roomOperationalBlockerMessage($roomNumber,$blockers):"Kamar {$roomNumber} belum tersedia secara operasional.",409);
         $room['status']='available';
     }
     return $room;
@@ -596,7 +596,7 @@ function finalizeActiveBookingOperationalState(PDO $pdo, string $bookingId, stri
     if($bookingId===''||$roomNumber==='')throw new InvalidArgumentException('Booking/kamar check-in tidak valid.');
     $bookingStmt=$pdo->prepare("SELECT id,status,checkIn,checkOut,isOpenEnded,stayMode,scheduledCheckInAt,scheduledCheckOutAt FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");
     $bookingStmt->execute([$bookingId]);$booking=$bookingStmt->fetch(PDO::FETCH_ASSOC);
-    if(!$booking||strtolower((string)($booking['status']??''))!=='active')throw new RuntimeException('Finalisasi okupansi hanya untuk booking aktif.');
+    if(!$booking||strtolower((string)($booking['status']??''))!=='active')throw new DomainException('Finalisasi okupansi hanya untuk booking aktif.',409);
 
     $roomStmt=$pdo->prepare("SELECT number FROM rooms WHERE number=? LIMIT 1 FOR UPDATE");
     $roomStmt->execute([$roomNumber]);
@@ -630,7 +630,7 @@ function lockActiveBookingForRoom($pdo, $roomNumber) {
     $stmtBooking = $pdo->prepare("SELECT * FROM bookings WHERE roomNumber = ? AND status = 'active' LIMIT 1 FOR UPDATE");
     $stmtBooking->execute([$roomNumber]);
     $booking = $stmtBooking->fetch();
-    if (!$booking) throw new RuntimeException("Kamar {$roomNumber} tidak mempunyai reservasi aktif.");
+    if (!$booking) throw new DomainException("Kamar {$roomNumber} tidak mempunyai reservasi aktif.",409);
     $stmtRoom = $pdo->prepare("SELECT id FROM rooms WHERE number = ? LIMIT 1 FOR UPDATE");
     $stmtRoom->execute([$roomNumber]);
     if (!$stmtRoom->fetchColumn()) throw new RuntimeException("Kamar asal {$roomNumber} tidak ditemukan.");
@@ -669,8 +669,8 @@ function updateRoomStatusSafely($pdo, $roomNumber, $newStatus, $staffId, $source
         $stmtActive = $pdo->prepare("SELECT id FROM bookings WHERE roomNumber = ? AND status = 'active' LIMIT 1 FOR UPDATE");
         $stmtActive->execute([$roomNumber]);
         $hasActive = (bool)$stmtActive->fetchColumn();
-        if ($newStatus === 'booked' && !$hasActive) throw new RuntimeException('Status booked hanya boleh berasal dari reservasi aktif.');
-        if ($newStatus !== 'booked' && $hasActive) throw new RuntimeException('Kamar masih memiliki reservasi aktif dan harus tetap berstatus booked.');
+        if ($newStatus === 'booked' && !$hasActive) throw new DomainException('Status booked hanya boleh berasal dari reservasi aktif.',409);
+        if ($newStatus !== 'booked' && $hasActive) throw new DomainException('Kamar masih memiliki reservasi aktif dan harus tetap berstatus booked.',409);
         if ($newStatus === 'available') {
             // R3 incident self-heal: legacy checkout-damage yang tiketnya cancelled
             // harus mendapatkan satu review Manager/Admin, bukan terjebak selamanya
@@ -772,7 +772,7 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
         throw new InvalidArgumentException('Tindakan housekeeping tidak valid.');
     }
     if(!hasCapability($staff,'perform_housekeeping',['admin','manager','receptionist','cleaning_service','finance'])){
-        throw new RuntimeException('Akun ini tidak memiliki izin menjalankan housekeeping.');
+        throw new DomainException('Akun ini tidak memiliki izin menjalankan housekeeping.',403);
     }
     $staffId=trim((string)($staff['id']??''));
     if($staffId==='')throw new RuntimeException('Identitas staf housekeeping tidak valid.');
@@ -787,7 +787,7 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
         requireTelegramRoom($pdo,$roomNumber,true);
         $activeStmt=$pdo->prepare("SELECT id FROM bookings WHERE roomNumber=? AND status='active' LIMIT 1 FOR UPDATE");
         $activeStmt->execute([$roomNumber]);
-        if($activeStmt->fetchColumn())throw new RuntimeException('Kamar masih memiliki booking aktif dan tidak boleh diproses sebagai kamar kosong.');
+        if($activeStmt->fetchColumn())throw new DomainException('Kamar masih memiliki booking aktif dan tidak boleh diproses sebagai kamar kosong.',409);
 
         $requestedTaskId=trim($requestedTaskId);
         if($requestedTaskId!==''){
@@ -802,9 +802,9 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
         $task=$taskStmt->fetch(PDO::FETCH_ASSOC);
         $taskCurrentStatus=strtolower(trim((string)($task['status']??'')));
         if($task && in_array($taskCurrentStatus,['ready','completed'],true)){
-            throw new RuntimeException('Tugas housekeeping ini sudah selesai/siap jual dan tidak boleh dibuka kembali. Buat tugas baru untuk siklus pembersihan berikutnya.');
+            throw new DomainException('Tugas housekeeping ini sudah selesai/siap jual dan tidak boleh dibuka kembali. Buat tugas baru untuk siklus pembersihan berikutnya.',409);
         }
-        if(!$task&&$action==='clean_available')throw new RuntimeException('Tugas housekeeping tidak ditemukan. Mulai pembersihan terlebih dahulu.');
+        if(!$task&&$action==='clean_available')throw new DomainException('Tugas housekeeping tidak ditemukan. Mulai pembersihan terlebih dahulu.',409);
         if(!$task){
             $taskId=ensureCheckoutHousekeepingTask($pdo,$roomNumber,$staff,$source,'Dibuat dari tindakan housekeeping lapangan.');
             $taskStmt=$pdo->prepare("SELECT * FROM housekeeping_tasks WHERE id=? LIMIT 1 FOR UPDATE");$taskStmt->execute([$taskId]);$task=$taskStmt->fetch(PDO::FETCH_ASSOC);
@@ -817,11 +817,11 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
             'need_maintenance'=>['dirty','assigned','cleaning','inspection','blocked'],
         ];
         if(!in_array($taskCurrentStatus,$actionAllowedByState[$action]??[],true)){
-            throw new RuntimeException('Tindakan housekeeping '.$action.' tidak diperbolehkan dari status '.$taskCurrentStatus.'. Ikuti urutan kerja housekeeping atau selesaikan maintenance terlebih dahulu.');
+            throw new DomainException('Tindakan housekeeping '.$action.' tidak diperbolehkan dari status '.$taskCurrentStatus.'. Ikuti urutan kerja housekeeping atau selesaikan maintenance terlebih dahulu.',409);
         }
         $assignedStaffId=trim((string)($task['assigned_staff_id']??''));
         if($assignedStaffId!=='' && $assignedStaffId!==$staffId && !$isHousekeepingSupervisor){
-            throw new RuntimeException('Tugas housekeeping ini sudah diambil staf lain. Hubungi Manager untuk pengalihan.');
+            throw new DomainException('Tugas housekeeping ini sudah diambil staf lain. Hubungi Manager untuk pengalihan.',409);
         }
 
         $maintenanceTicketId=null;$reconciledTaskIds=[];
@@ -842,7 +842,7 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
             $ticketStmt->execute([$maintenanceTicketId]);
             $existingIncident=$ticketStmt->fetch(PDO::FETCH_ASSOC)?:null;
             if($existingIncident&&in_array(strtolower(trim((string)($existingIncident['status']??''))),['completed','cancelled'],true)){
-                throw new RuntimeException('Temuan kerusakan Housekeeping ini sudah memiliki tiket terminal. Muat ulang task sebelum membuat temuan baru.');
+                throw new DomainException('Temuan kerusakan Housekeeping ini sudah memiliki tiket terminal. Muat ulang task sebelum membuat temuan baru.',409);
             }
             if(!$existingIncident){
                 $pdo->prepare("INSERT INTO maintenance_tickets (id,asset_ref,title,description,priority,status,work_type,origin_type,origin_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'open','corrective','housekeeping',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
@@ -872,10 +872,10 @@ function applyHousekeepingAction(PDO $pdo, array $staff, string $roomNumber, str
             $siblingStmt->execute([$roomNumber,(string)$task['id']]);$siblings=$siblingStmt->fetchAll(PDO::FETCH_ASSOC)?:[];
             $blockedSiblings=array_values(array_filter($siblings,static fn($row)=>(string)($row['status']??'')==='blocked'));
             if($blockedSiblings){
-                throw new RuntimeException(roomOperationalBlockerMessage($roomNumber,array_map(static fn($row)=>['type'=>'housekeeping','id'=>(string)$row['id'],'status'=>(string)$row['status']],$blockedSiblings)));
+                throw new DomainException(roomOperationalBlockerMessage($roomNumber,array_map(static fn($row)=>['type'=>'housekeeping','id'=>(string)$row['id'],'status'=>(string)$row['status']],$blockedSiblings)),409);
             }
             if($siblings&&!$isHousekeepingSupervisor){
-                throw new RuntimeException(roomOperationalBlockerMessage($roomNumber,array_map(static fn($row)=>['type'=>'housekeeping','id'=>(string)$row['id'],'status'=>(string)$row['status']],$siblings)));
+                throw new DomainException(roomOperationalBlockerMessage($roomNumber,array_map(static fn($row)=>['type'=>'housekeeping','id'=>(string)$row['id'],'status'=>(string)$row['status']],$siblings)),409);
             }
             if($siblings){
                 $reconciledTaskIds=array_values(array_map(static fn($row)=>(string)$row['id'],$siblings));
@@ -946,7 +946,7 @@ function claimTelegramMutation($pdo, $operationId, $staffId, $entityType, $entit
     $existing=$stmtExisting->fetch(PDO::FETCH_ASSOC);
     if(!$existing)throw new RuntimeException('Jurnal operasi Telegram tidak dapat diklaim.');
     $existingHash=(string)($existing['payload_hash']??'');
-    if($existingHash!==''&&!hash_equals($existingHash,$payloadHash))throw new RuntimeException('ID operasi Telegram digunakan dengan payload berbeda.');
+    if($existingHash!==''&&!hash_equals($existingHash,$payloadHash))throw new DomainException('ID operasi Telegram digunakan dengan payload berbeda.',409);
     $existingStatus=(string)($existing['status']??'');
     if($existingStatus==='processed')throw new TelegramDuplicateOperationException('Operasi Telegram ini sudah diproses.');
     if ($existingStatus === 'failed') {
@@ -962,7 +962,7 @@ function claimTelegramMutation($pdo, $operationId, $staffId, $entityType, $entit
             if($stmtRetry->rowCount()===1)return true;
         }
     }
-    throw new RuntimeException('Operasi Telegram yang sama masih sedang diproses.');
+    throw new DomainException('Operasi Telegram yang sama masih sedang diproses.',409);
 }
 
 /** Source line 3257: completeTelegramMutation */
@@ -1401,10 +1401,10 @@ function finalizeCheckoutOperationalLifecycle(PDO $pdo, array $staff, array $boo
         $selectedReport=$reportStmt->fetch(PDO::FETCH_ASSOC);
         if(!$selectedReport)throw new RuntimeException('Laporan kamar kosong untuk checkout tidak ditemukan.');
         if(!hash_equals($bookingId,(string)$selectedReport['booking_id'])||trim((string)$selectedReport['room_number'])!==$roomNumber){
-            throw new RuntimeException('Laporan kamar kosong tidak terkait dengan booking dan kamar yang sedang di-checkout.');
+            throw new DomainException('Laporan kamar kosong tidak terkait dengan booking dan kamar yang sedang di-checkout.',409);
         }
         if(!in_array((string)$selectedReport['status'],['pending','verified'],true)){
-            throw new RuntimeException('Laporan kamar kosong sudah selesai atau ditolak dan tidak dapat digunakan untuk checkout.');
+            throw new DomainException('Laporan kamar kosong sudah selesai atau ditolak dan tidak dapat digunakan untuk checkout.',409);
         }
     }
     $vacancyFindings=checkoutVacancyFindings($pdo,$bookingId,true);
@@ -1421,7 +1421,7 @@ function finalizeCheckoutOperationalLifecycle(PDO $pdo, array $staff, array $boo
                 ON DUPLICATE KEY UPDATE message=VALUES(message),acknowledged_by=NULL,acknowledged_at=NULL,created_at=CURRENT_TIMESTAMP")
                 ->execute([$alertId,'key-missing:'.$roomNumber,"Kamar {$roomNumber}: {$keyReason}. Dicatat oleh ".currentStaffLabel($staff)]);
         } else {
-            throw new RuntimeException('Status kunci fisik wajib dipilih: dikembalikan/ditemukan atau belum kembali/hilang.');
+            throw new DomainException('Status kunci fisik wajib dipilih: dikembalikan/ditemukan atau belum kembali/hilang.',409);
         }
     } else {
         $keyDisposition='not_required';
@@ -1458,7 +1458,7 @@ function finalizeCheckoutOperationalLifecycle(PDO $pdo, array $staff, array $boo
         smartLockValidFrom=IF(?=1,NULL,smartLockValidFrom),smartLockValidUntil=IF(?=1,NULL,smartLockValidUntil),
         version=version+1,updatedBy=?,updatedSource=? WHERE id=? AND status='active'");
     $stmtBooking->execute([$finalStatus,$finalStatus,$bookingKeyStatus,$keyReturnedAt,$keyReturnedBy,$clearCredential,$clearCredential,$clearCredential,$clearCredential,(string)($staff['id']??''),$source,$bookingId]);
-    if($stmtBooking->rowCount()!==1) throw new RuntimeException('Booking sudah berubah sebelum checkout diselesaikan.');
+    if($stmtBooking->rowCount()!==1) throw new DomainException('Booking sudah berubah sebelum checkout diselesaikan.',409);
     tamasyaSyncGuestServiceBookingLifecycle($pdo,$staff,$bookingId,$finalStatus,$roomNumber,$source.'-guest-service');
 
     $accessBookingId=$smartLockJobId ? $bookingId : null;
@@ -1511,7 +1511,7 @@ function finalizeActiveRoomTransferOperationalLifecycle(PDO $pdo, array $staff, 
     $newRoomNumber=trim($newRoomNumber);
     if($bookingId===''||$oldRoomNumber===''||$newRoomNumber==='')throw new InvalidArgumentException('Booking/kamar untuk perpindahan aktif tidak lengkap.');
     if($oldRoomNumber===$newRoomNumber)throw new InvalidArgumentException('Kamar tujuan harus berbeda dari kamar asal.');
-    if(strtolower((string)($oldBooking['status']??''))!=='active')throw new RuntimeException('Lifecycle pindah kamar operasional hanya untuk tamu yang sudah check-in.');
+    if(strtolower((string)($oldBooking['status']??''))!=='active')throw new DomainException('Lifecycle pindah kamar operasional hanya untuk tamu yang sudah check-in.',409);
 
     $oldRoomStmt=$pdo->prepare("SELECT * FROM rooms WHERE number=? LIMIT 1 FOR UPDATE");
     $oldRoomStmt->execute([$oldRoomNumber]);
@@ -1532,7 +1532,7 @@ function finalizeActiveRoomTransferOperationalLifecycle(PDO $pdo, array $staff, 
             && (string)($blocker['id']??'')===$bookingId
         )
     ));
-    if($targetBlockers)throw new RuntimeException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers));
+    if($targetBlockers)throw new DomainException(roomOperationalBlockerMessage($newRoomNumber,$targetBlockers),409);
 
     $oldAccessContext=checkoutAccessSnapshot($pdo,$oldBooking,true);
     $oldAccess=$oldAccessContext['access'];
@@ -1554,7 +1554,7 @@ function finalizeActiveRoomTransferOperationalLifecycle(PDO $pdo, array $staff, 
                 ON DUPLICATE KEY UPDATE message=VALUES(message),acknowledged_by=NULL,acknowledged_at=NULL,created_at=CURRENT_TIMESTAMP")
                 ->execute([$alertId,'key-missing:'.$oldRoomNumber,"Pindah kamar {$oldRoomNumber} → {$newRoomNumber}: {$keyReason}. Dicatat oleh ".currentStaffLabel($staff)]);
         }else{
-            throw new RuntimeException('Status kunci kamar asal wajib dipilih: dikembalikan/ditemukan atau belum kembali/hilang.');
+            throw new DomainException('Status kunci kamar asal wajib dipilih: dikembalikan/ditemukan atau belum kembali/hilang.',409);
         }
     }else{
         $keyDisposition='not_required';
@@ -1603,7 +1603,7 @@ function finalizeActiveRoomTransferOperationalLifecycle(PDO $pdo, array $staff, 
         smartLockCodeHash=NULL,smartLockCodeLast4=NULL,smartLockValidFrom=NULL,smartLockValidUntil=NULL,
         version=version+1,updatedBy=?,updatedSource=? WHERE id=? AND status='active' AND roomNumber=?");
     $stmtBooking->execute([$newAccessMode,(string)($staff['id']??''),$source,$bookingId,$newRoomNumber]);
-    if($stmtBooking->rowCount()!==1)throw new RuntimeException('Booking berubah sebelum lifecycle pindah kamar diselesaikan.');
+    if($stmtBooking->rowCount()!==1)throw new DomainException('Booking berubah sebelum lifecycle pindah kamar diselesaikan.',409);
 
     writeRequiredEnterpriseAudit($pdo,$staff,'Pindah kamar aktif terselesaikan','booking',$bookingId,[
         'roomNumber'=>$oldRoomNumber,'accessMode'=>$oldAccessMode,'keyControlStatus'=>$oldBooking['keyControlStatus']??null
@@ -1650,9 +1650,9 @@ function finalizeTelegramRoomTransfer(
     // Selaras gate Telegram r_transfer: baseline role ATAU centangan
     // manage_stay_access (owner read-only tetap ditolak).
     if(function_exists('hasCapability')){
-        if(!hasCapability($staff,'manage_stay_access',['admin','manager','receptionist']))throw new RuntimeException('Role ini tidak diizinkan memindahkan kamar tamu.');
+        if(!hasCapability($staff,'manage_stay_access',['admin','manager','receptionist']))throw new DomainException('Role ini tidak diizinkan memindahkan kamar tamu.',403);
     }
-    elseif(!in_array($role,['admin','manager','receptionist'],true))throw new RuntimeException('Role ini tidak diizinkan memindahkan kamar tamu.');
+    elseif(!in_array($role,['admin','manager','receptionist'],true))throw new DomainException('Role ini tidak diizinkan memindahkan kamar tamu.',403);
     if($roomNumber===''||$targetRoomNumber===''||$roomNumber===$targetRoomNumber)throw new InvalidArgumentException('Kamar asal dan tujuan pindah tidak valid.');
     if(!is_finite($cost)||$cost<0||$cost>1000000000000)throw new InvalidArgumentException('Biaya pindah kamar tidak valid.');
     // Pindah kamar adalah mutasi folio NON-CASH. Callback lama yang pernah

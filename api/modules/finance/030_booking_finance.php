@@ -37,7 +37,7 @@ function issueSessionTokens($pdo, $userId) {
         $staffLock=$pdo->prepare("SELECT id,status FROM staff WHERE id=? LIMIT 1 FOR UPDATE");
         $staffLock->execute([$userId]);
         $staffRow=$staffLock->fetch(PDO::FETCH_ASSOC);
-        if(!$staffRow || (string)($staffRow['status']??'')!=='active')throw new RuntimeException('Akun staff aktif tidak ditemukan.');
+        if(!$staffRow || (string)($staffRow['status']??'')!=='active')throw new DomainException('Akun staff aktif tidak ditemukan.',409);
 
         $sessionToken = bin2hex(random_bytes(32));
         $refreshToken = bin2hex(random_bytes(48));
@@ -161,7 +161,7 @@ function tamasyaValidateManualOtaReceivableContext(array $payload, string $recor
         throw new InvalidArgumentException('Piutang OTA hanya boleh dipakai untuk pemasukan, bukan pengeluaran.');
     }
     if($origin!=='historical_import'){
-        throw new RuntimeException('Piutang OTA pada Log Kas manual hanya tersedia untuk Data Historis / Backfill. Transaksi OTA operasional wajib melalui workflow reservasi/checkout.',409);
+        throw new DomainException('Piutang OTA pada Log Kas manual hanya tersedia untuk Data Historis / Backfill. Transaksi OTA operasional wajib melalui workflow reservasi/checkout.',409);
     }
     if($bookingSource==='' || !tamasyaIsExplicitOtaSourceLabel($bookingSource)){
         throw new InvalidArgumentException('Piutang OTA wajib memakai sumber OTA yang eksplisit seperti Traveloka, Booking.com, Agoda, Tiket.com, atau format OTA: Nama Kanal. Nama tamu/catatan bebas tidak boleh dianggap OTA.');
@@ -186,22 +186,22 @@ function tamasyaManualFinanceEntryPolicy(array $categoryRow, string $recordOrigi
     // categories for ad-hoc income/expense; these protected roles preserve
     // booking/POS/payroll single-source accounting.
     if($origin==='live_operation' && in_array($systemKey,['room_rental','extra_service'],true)){
-        throw new RuntimeException('Kategori ini terhubung ke workflow Booking/Tamu. Pencatatan live harus melalui Reservasi/Check-in/Checkout/Layanan Tamu agar folio, pajak, kas/bank, dan jurnal tetap sinkron. Gunakan kategori pemasukan umum lain untuk transaksi yang memang bukan bagian dari booking.',409);
+        throw new DomainException('Kategori ini terhubung ke workflow Booking/Tamu. Pencatatan live harus melalui Reservasi/Check-in/Checkout/Layanan Tamu agar folio, pajak, kas/bank, dan jurnal tetap sinkron. Gunakan kategori pemasukan umum lain untuk transaksi yang memang bukan bagian dari booking.',409);
     }
     if($origin==='live_operation' && in_array($systemKey,['pos_revenue','pos_refund','pos_cogs','pos_cogs_reversal'],true)){
-        throw new RuntimeException('Kategori ini terhubung ke workflow POS/Minibar. Pencatatan live harus melalui POS agar stok, HPP, pajak, kas/piutang tamu, dan jurnal tidak terduplikasi.',409);
+        throw new DomainException('Kategori ini terhubung ke workflow POS/Minibar. Pencatatan live harus melalui POS agar stok, HPP, pajak, kas/piutang tamu, dan jurnal tidak terduplikasi.',409);
     }
 
     if($origin==='live_operation' && $systemKey==='payroll_expense'){
-        throw new RuntimeException('Gaji/Upah live harus dicatat dari workflow Penggajian agar slip, status payroll, kas/bank, dan jurnal tidak terduplikasi. Log Kas manual hanya boleh dipakai untuk backfill historis yang benar-benar belum tercatat.',409);
+        throw new DomainException('Gaji/Upah live harus dicatat dari workflow Penggajian agar slip, status payroll, kas/bank, dan jurnal tidak terduplikasi. Log Kas manual hanya boleh dipakai untuk backfill historis yang benar-benar belum tercatat.',409);
     }
     if($origin==='live_operation' && $systemKey==='maintenance_expense'){
-        throw new RuntimeException('Biaya pemeliharaan yang terikat semantic maintenance harus dicatat dari workflow Maintenance/Inventory agar tiket/aset, biaya, kas/bank, dan jurnal tidak terduplikasi. Gunakan kategori beban umum tanpa semantic maintenance hanya bila transaksi memang tidak terkait workflow pemeliharaan.',409);
+        throw new DomainException('Biaya pemeliharaan yang terikat semantic maintenance harus dicatat dari workflow Maintenance/Inventory agar tiket/aset, biaya, kas/bank, dan jurnal tidak terduplikasi. Gunakan kategori beban umum tanpa semantic maintenance hanya bila transaksi memang tidak terkait workflow pemeliharaan.',409);
     }
 
     if($systemKey==='pbjt_settlement'){
-        if($type!=='expense')throw new RuntimeException('Penyelesaian PBJT harus berupa pengeluaran.',409);
-        if($bookingId!=='')throw new RuntimeException('Penyelesaian PBJT tidak boleh ditautkan langsung ke booking tamu.',409);
+        if($type!=='expense')throw new DomainException('Penyelesaian PBJT harus berupa pengeluaran.',409);
+        if($bookingId!=='')throw new DomainException('Penyelesaian PBJT tidak boleh ditautkan langsung ke booking tamu.',409);
     }
 
     $warnings=[];
@@ -278,7 +278,7 @@ function tamasyaBookingFinancialClosurePending(array $booking): bool {
 function tamasyaRefreshBookingFinancialClosure(PDO $pdo,string $bookingId,array $actor,string $source='web'): array {
     $stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");
     $stmt->execute([$bookingId]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);
-    if(!$booking)throw new RuntimeException('Booking penutupan keuangan tidak ditemukan.');
+    if(!$booking)throw new DomainException('Booking penutupan keuangan tidak ditemukan.',409);
     $ledger=bookingLedgerTotals($pdo,$bookingId);
     $total=max(0.0,round((float)($booking['totalAmount']??0),2));
     $balance=max(0.0,round($total-(float)$ledger['net'],2));
@@ -302,11 +302,11 @@ function tamasyaMarkBookingFinancialClosurePending(PDO $pdo,array $actor,string 
     if(tamasyaStringLength($reason)<5)throw new InvalidArgumentException('Alasan checkout operasional minimal 5 karakter.');
     if($operationId===''||strlen($operationId)>100)throw new InvalidArgumentException('Operation ID checkout operasional tidak valid.');
     $stmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");$stmt->execute([$bookingId]);$booking=$stmt->fetch(PDO::FETCH_ASSOC);
-    if(!$booking)throw new RuntimeException('Booking checkout operasional tidak ditemukan.');
+    if(!$booking)throw new DomainException('Booking checkout operasional tidak ditemukan.',409);
     $ledger=bookingLedgerTotals($pdo,$bookingId);$total=max(0.0,round((float)($booking['totalAmount']??0),2));$balance=max(0.0,round($total-(float)$ledger['net'],2));
-    if($balance<=0.01)throw new RuntimeException('Booking sudah lunas; penundaan penutupan keuangan tidak diperlukan.');
+    if($balance<=0.01)throw new DomainException('Booking sudah lunas; penundaan penutupan keuangan tidak diperlukan.',409);
     $existingOp=trim((string)($booking['financialClosureOperationId']??''));
-    if($existingOp!==''&&!hash_equals($existingOp,$operationId))throw new RuntimeException('Booking sudah memiliki operasi penutupan keuangan berbeda.');
+    if($existingOp!==''&&!hash_equals($existingOp,$operationId))throw new DomainException('Booking sudah memiliki operasi penutupan keuangan berbeda.',409);
     $paymentStatus=(float)$ledger['net']>0.01?'partial':'unpaid';
     $pdo->prepare("UPDATE bookings SET financialClosureStatus='pending',financialClosureBalance=?,financialClosureReason=?,financialClosureAt=CURRENT_TIMESTAMP,financialClosureBy=?,financialClosureSource=?,financialClosureOperationId=?,paymentStatus=?,version=version+1,updatedBy=?,updatedSource=? WHERE id=?")
         ->execute([$balance,$reason,$actor['id']??null,$source,$operationId,$paymentStatus,$actor['id']??null,$source,$bookingId]);
@@ -335,7 +335,7 @@ function recordBookingDeposit(PDO $pdo, array $actor, string $bookingId, array $
     $duplicate=$pdo->prepare("SELECT id,bookingId,amount,transactionKind FROM transactions WHERE operationId=? LIMIT 1 FOR UPDATE");$duplicate->execute([$operationId]);$existing=$duplicate->fetch(PDO::FETCH_ASSOC);
     if($existing){
         $existingKind=strtolower((string)($existing['transactionKind']??''));
-        if((string)($existing['bookingId']??'')!==$bookingId || !in_array($existingKind,['down_payment','settlement'],true) || !moneyMatches((float)$existing['amount'],$amount,0.01))throw new RuntimeException('Operation ID sudah dipakai untuk transaksi berbeda.');
+        if((string)($existing['bookingId']??'')!==$bookingId || !in_array($existingKind,['down_payment','settlement'],true) || !moneyMatches((float)$existing['amount'],$amount,0.01))throw new DomainException('Operation ID sudah dipakai untuk transaksi berbeda.',409);
         recalculateBookingFinancials($pdo,$bookingId,true);
         $dupBookingStmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");$dupBookingStmt->execute([$bookingId]);$dupBooking=$dupBookingStmt->fetch(PDO::FETCH_ASSOC)?:[];
         if($existingKind==='settlement' && tamasyaBookingFinancialClosurePending($dupBooking))tamasyaRefreshBookingFinancialClosure($pdo,$bookingId,$actor,$source);
@@ -343,17 +343,17 @@ function recordBookingDeposit(PDO $pdo, array $actor, string $bookingId, array $
         return ['duplicate'=>true,'transactionId'=>(string)$existing['id'],'bookingId'=>$bookingId,'transactionKind'=>$existingKind];
     }
     $stmtBooking=$pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");$stmtBooking->execute([$bookingId]);$booking=$stmtBooking->fetch(PDO::FETCH_ASSOC);
-    if(!$booking)throw new RuntimeException('Booking tidak ditemukan.');
+    if(!$booking)throw new DomainException('Booking tidak ditemukan.',409);
     $bookingStatus=strtolower((string)($booking['status']??''));
     $isFinancialClosurePayment=$bookingStatus==='completed' && strtolower((string)($booking['financialClosureStatus']??''))==='pending';
-    if(!in_array($bookingStatus,['reserved','active'],true) && !$isFinancialClosurePayment)throw new RuntimeException('Pembayaran hanya dapat diterima untuk reservasi/booking aktif atau piutang checkout operasional.');
+    if(!in_array($bookingStatus,['reserved','active'],true) && !$isFinancialClosurePayment)throw new DomainException('Pembayaran hanya dapat diterima untuk reservasi/booking aktif atau piutang checkout operasional.',409);
     $depositRequiresShift=tamasyaManualTransactionRequiresOpenShift(['type'=>'income','amount'=>$amount,'bankAccountId'=>$bankAccountId]);
     $shiftSessionId=resolveOpenShiftSessionId($pdo,$actor,$depositRequiresShift);
     $ledgerBefore=bookingLedgerTotals($pdo,$bookingId);
     $isOpenEnded=(int)($booking['isOpenEnded']??0)===1;
     $total=max(0.0,(float)($booking['totalAmount']??0));
     $remaining=max(0.0,round($total-$ledgerBefore['net'],2));
-    if(!$isOpenEnded && $amount>$remaining+0.01)throw new RuntimeException('Pembayaran melebihi sisa tagihan Rp '.number_format($remaining,0,',','.').'.');
+    if(!$isOpenEnded && $amount>$remaining+0.01)throw new DomainException('Pembayaran melebihi sisa tagihan Rp '.number_format($remaining,0,',','.').'.',409);
     $bookingSource=trim((string)($booking['bookingSource']??'Direct')) ?: 'Direct';
     // Panjar/pelunasan adalah alokasi kas atas snapshot PBJT booking, bukan
     // penjualan kamar baru. Ini mencegah extra/extension bertarif berbeda
@@ -550,7 +550,7 @@ function createBookingRefundTransactions($pdo, array $booking, array $actor, $so
             if($refundSplitCash<=0 || $refundSplitTransfer<=0){
                 // Tiny partial allocations cannot faithfully represent two positive
                 // legs. Fail closed instead of silently converting them to cash.
-                throw new RuntimeException('Porsi refund split terlalu kecil untuk mempertahankan kaki Tunai dan Bank secara akurat. Gunakan Koreksi Audit.');
+                throw new DomainException('Porsi refund split terlalu kecil untuk mempertahankan kaki Tunai dan Bank secara akurat. Gunakan Koreksi Audit.',409);
             }
         }
         $refundExists->execute([$refundId,$operationId]);
@@ -597,13 +597,13 @@ function assertBookingLedgerInvariant($pdo, $bookingId, array $actor, $source = 
     $stmt = $pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");
     $stmt->execute([$bookingId]);
     $booking = $stmt->fetch();
-    if (!$booking) throw new RuntimeException('Booking tidak ditemukan saat rekonsiliasi keuangan.');
+    if (!$booking) throw new DomainException('Booking tidak ditemukan saat rekonsiliasi keuangan.',409);
     $rawTotal=(float)($booking['totalAmount'] ?? 0);
-    if(!is_finite($rawTotal) || $rawTotal<0)throw new RuntimeException('Total tagihan booking tidak valid.');
+    if(!is_finite($rawTotal) || $rawTotal<0)throw new DomainException('Total tagihan booking tidak valid.',409);
     $total = $rawTotal;
     $extrasTotal=max(0.0,tamasyaBookingExtrasTotal($booking['extras']??null));
     if($extrasTotal>$total+1.0){
-        throw new RuntimeException('Total layanan booking melebihi total tagihan. Mutasi dibatalkan agar biaya kamar tidak menjadi negatif.');
+        throw new DomainException('Total layanan booking melebihi total tagihan. Mutasi dibatalkan agar biaya kamar tidak menjadi negatif.',409);
     }
     $status = strtolower((string)($booking['status'] ?? 'active'));
     $activeOpenEnded = in_array($status,['reserved','active'],true) && (int)($booking['isOpenEnded'] ?? 0) === 1;
@@ -611,20 +611,20 @@ function assertBookingLedgerInvariant($pdo, $bookingId, array $actor, $source = 
         createBookingRefundTransactions($pdo, $booking, $actor, $source);
     }
     $ledger = bookingLedgerTotals($pdo, $bookingId);
-    if ($ledger['net'] < -1.0) throw new RuntimeException('Refund booking melebihi penerimaan yang tercatat.');
-    if (!$activeOpenEnded && $ledger['net'] > $total + 1.0) throw new RuntimeException('Penerimaan booking melebihi total tagihan. Sinkronisasi dibatalkan untuk mencegah kas ganda.');
+    if ($ledger['net'] < -1.0) throw new DomainException('Refund booking melebihi penerimaan yang tercatat.',409);
+    if (!$activeOpenEnded && $ledger['net'] > $total + 1.0) throw new DomainException('Penerimaan booking melebihi total tagihan. Sinkronisasi dibatalkan untuk mencegah kas ganda.',409);
     if ($status === 'cancelled' && !moneyMatches($ledger['net'], 0)) {
-        throw new RuntimeException('Pembatalan belum memiliki transaksi refund yang seimbang.');
+        throw new DomainException('Pembatalan belum memiliki transaksi refund yang seimbang.',409);
     }
     $paymentStatus = strtolower((string)($booking['paymentStatus'] ?? 'unpaid'));
     $pendingFinancialClosure = $status === 'completed' && strtolower((string)($booking['financialClosureStatus'] ?? '')) === 'pending';
     if (($status === 'completed' || $paymentStatus === 'paid') && $status !== 'cancelled' && !moneyMatches($ledger['net'], $total) && !$pendingFinancialClosure) {
-        throw new RuntimeException('Status lunas tidak sesuai dengan total penerimaan kas booking.');
+        throw new DomainException('Status lunas tidak sesuai dengan total penerimaan kas booking.',409);
     }
     if($pendingFinancialClosure){
         $storedBalance=max(0.0,round((float)($booking['financialClosureBalance']??0),2));
         $actualBalance=max(0.0,round($total-(float)$ledger['net'],2));
-        if(!moneyMatches($storedBalance,$actualBalance,0.01))throw new RuntimeException('Saldo piutang checkout operasional tidak sesuai ledger booking.');
+        if(!moneyMatches($storedBalance,$actualBalance,0.01))throw new DomainException('Saldo piutang checkout operasional tidak sesuai ledger booking.',409);
     }
     recalculateBookingFinancials($pdo, $bookingId, true);
     return $ledger;
@@ -681,7 +681,7 @@ function tamasyaRecalculateTransactionReconciliation(PDO $pdo,string $transactio
     $txStmt=$pdo->prepare("SELECT id,amount,`date`,bankAccountId,isSplitPayment,splitCashAmount,splitTransferAmount,splitTransferBankAccountId,reconciliationStatus,reconciliationReference FROM transactions WHERE id=? LIMIT 1 FOR UPDATE");
     $txStmt->execute([$transactionId]);
     $tx=$txStmt->fetch(PDO::FETCH_ASSOC)?:null;
-    if(!$tx)throw new RuntimeException('Transaksi rekonsiliasi tidak ditemukan.');
+    if(!$tx)throw new DomainException('Transaksi rekonsiliasi tidak ditemukan.',409);
     $leg=tamasyaTransactionBankReconciliationLeg($tx);
     $sum=$pdo->prepare("SELECT COALESCE(SUM(amount),0) AS total, GROUP_CONCAT(NULLIF(reference,'') ORDER BY created_at SEPARATOR ' | ') AS refs FROM reconciliation_items WHERE transaction_id=? AND status IN ('matched','partially_matched')");
     $sum->execute([$transactionId]);
@@ -689,12 +689,12 @@ function tamasyaRecalculateTransactionReconciliation(PDO $pdo,string $transactio
     $matched=max(0.0,(float)($agg['total']??0));
     $reference=trim((string)($agg['refs']??''))?:null;
     if(!$leg){
-        if($matched>0.01)throw new RuntimeException('Transaksi ini tidak memiliki kaki Bank/QRIS yang dapat direkonsiliasi. Kas dan akun non-likuid tidak boleh dicocokkan dengan mutasi bank.',409);
+        if($matched>0.01)throw new DomainException('Transaksi ini tidak memiliki kaki Bank/QRIS yang dapat direkonsiliasi. Kas dan akun non-likuid tidak boleh dicocokkan dengan mutasi bank.',409);
         tamasyaSetTransactionReconciliation($pdo,$transactionId,'unmatched',null,$actor);
         return ['status'=>'unmatched','matchedAmount'=>0.0,'bankLegAmount'=>0.0,'bankAccountId'=>null,'reference'=>null];
     }
     $legAmount=(float)$leg['amount'];
-    if($matched>$legAmount+0.01)throw new RuntimeException('Total rekonsiliasi melebihi nominal kaki Bank/QRIS transaksi. Periksa item rekonsiliasi yang tertaut.',409);
+    if($matched>$legAmount+0.01)throw new DomainException('Total rekonsiliasi melebihi nominal kaki Bank/QRIS transaksi. Periksa item rekonsiliasi yang tertaut.',409);
     $status=$matched<=0.01?'unmatched':(abs($matched-$legAmount)<=0.01?'matched':'partially_matched');
     tamasyaSetTransactionReconciliation($pdo,$transactionId,$status,$reference,$actor);
     return ['status'=>$status,'matchedAmount'=>$matched,'bankLegAmount'=>$legAmount,'bankAccountId'=>$leg['bankAccountId'],'reference'=>$reference];
@@ -862,7 +862,7 @@ function resolveBookingAggregateTaxSnapshot(PDO $pdo, array $booking, float $gro
         if($lineGross>0.0001)$components[]=(float)$snapshot['taxRate'];
     }
     $extrasGross=round($extrasGross,2);
-    if($extrasGross>$grossTotal+1.0)throw new RuntimeException('Total layanan extra melebihi total booking. Koreksi data wajib dilakukan sebelum menghitung PBJT.');
+    if($extrasGross>$grossTotal+1.0)throw new DomainException('Total layanan extra melebihi total booking. Koreksi data wajib dilakukan sebelum menghitung PBJT.',409);
     $roomGross=max(0.0,round($grossTotal-$extrasGross,2));
     $roomRate=resolveConfiguredTaxRate($pdo,$source,'room',0,$roomDate);
     $roomTax=calculateInclusiveTaxBreakdown($roomGross,$roomRate);
@@ -976,17 +976,17 @@ function tamasyaBuildRoomTransferFinancialPlan(
             $kind=strtolower(trim((string)($extra['taxKind']??'extra')));
             if(!in_array($kind,['extra','extension'],true))$kind='extra';
             $rule=resolveConfiguredTaxRule($pdo,$source,$kind,$extraDate);
-            if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new RuntimeException('Snapshot PBJT layanan lama tidak lengkap dan rule historis tidak ditemukan. Pindah kamar dengan perubahan tarif ditolak.');
+            if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new DomainException('Snapshot PBJT layanan lama tidak lengkap dan rule historis tidak ditemukan. Pindah kamar dengan perubahan tarif ditolak.',409);
             $snap=calculateInclusiveTaxBreakdown($gross,(float)$rule['rate']);
         }
         $extrasGross=round($extrasGross+$gross,2);
         $extrasTax=round($extrasTax+(float)$snap['taxAmount'],2);
     }
-    if($extrasGross>$oldTotal+1.0)throw new RuntimeException('Total layanan extra melebihi total booking. Pindah kamar ditolak sampai folio dikoreksi.');
+    if($extrasGross>$oldTotal+1.0)throw new DomainException('Total layanan extra melebihi total booking. Pindah kamar ditolak sampai folio dikoreksi.',409);
 
     $oldRoomGross=max(0.0,round($oldTotal-$extrasGross,2));
     $oldRoomTax=round($oldVat-$extrasTax,2);
-    if($oldRoomTax<-0.01||$oldRoomTax>$oldRoomGross+0.01)throw new RuntimeException('Snapshot PBJT kamar lama tidak konsisten dengan total folio. Pindah kamar dengan perubahan tarif ditolak.');
+    if($oldRoomTax<-0.01||$oldRoomTax>$oldRoomGross+0.01)throw new DomainException('Snapshot PBJT kamar lama tidak konsisten dengan total folio. Pindah kamar dengan perubahan tarif ditolak.',409);
     $oldRoomTax=max(0.0,min($oldRoomGross,$oldRoomTax));
     $oldRoomBase=max(0.0,round($oldRoomGross-$oldRoomTax,2));
 
@@ -994,35 +994,35 @@ function tamasyaBuildRoomTransferFinancialPlan(
     $isOpenEnded=(int)($booking['isOpenEnded']??0)===1;
     $checkIn=(string)($booking['checkIn']??'');
     $checkOut=(string)($booking['checkOut']??'');
-    if(!validIsoDate($checkIn)||!validIsoDate($checkOut))throw new RuntimeException('Tanggal booking tidak valid untuk perhitungan pindah kamar.');
+    if(!validIsoDate($checkIn)||!validIsoDate($checkOut))throw new DomainException('Tanggal booking tidak valid untuk perhitungan pindah kamar.',409);
     $ci=new DateTimeImmutable($checkIn.' 00:00:00');
     $co=new DateTimeImmutable($checkOut.' 00:00:00');
     $totalNights=max(1,(int)$ci->diff($co)->days);
     $remainingNights=0;
     if($rateMode==='update'){
-        if($isOpenEnded||$stayMode!=='overnight')throw new RuntimeException('Sesuaikan Tarif Baru hanya tersedia untuk booking overnight bertanggal pasti. Gunakan Tetap Tarif Lama untuk short-time/open-ended.');
+        if($isOpenEnded||$stayMode!=='overnight')throw new DomainException('Sesuaikan Tarif Baru hanya tersedia untuk booking overnight bertanggal pasti. Gunakan Tetap Tarif Lama untuk short-time/open-ended.',409);
         $startDate=$effectiveDate>$checkIn?$effectiveDate:$checkIn;
         if($startDate<$checkOut){
             $rs=new DateTimeImmutable($startDate.' 00:00:00');
             $remainingNights=max(0,(int)$rs->diff($co)->days);
         }
-        if($remainingNights<=0)throw new RuntimeException('Tidak ada malam tersisa yang dapat dikenai tarif kamar baru. Gunakan Tetap Tarif Lama.');
+        if($remainingNights<=0)throw new DomainException('Tidak ada malam tersisa yang dapat dikenai tarif kamar baru. Gunakan Tetap Tarif Lama.',409);
     }
 
     $currentNightlyBase=$totalNights>0?round($oldRoomBase/$totalNights,2):0.0;
     $sourceMasterNightlyBase=max(0.0,round((float)($sourceRoom['price']??0),2));
     $targetNightlyBase=max(0.0,round((float)($targetRoom['price']??0),2));
-    if($rateMode==='update'&&$targetNightlyBase<=0)throw new RuntimeException('Tarif dasar kamar tujuan tidak valid.');
+    if($rateMode==='update'&&$targetNightlyBase<=0)throw new DomainException('Tarif dasar kamar tujuan tidak valid.',409);
     if($rateMode==='update'){
         $homogeneousExpectedBase=round($sourceMasterNightlyBase*$totalNights,2);
         if($sourceMasterNightlyBase<=0 || !moneyMatches($oldRoomBase,$homogeneousExpectedBase,1.0)){
-            throw new RuntimeException('Tarif booking lama tidak homogen dengan tarif master kamar asal (misalnya harga negosiasi, perpanjangan khusus, atau penyesuaian sebelumnya). Sesuaikan Tarif Baru ditolak agar malam yang sudah lewat tidak dihitung ulang; gunakan Tetap Tarif Lama atau koreksi terkontrol.');
+            throw new DomainException('Tarif booking lama tidak homogen dengan tarif master kamar asal (misalnya harga negosiasi, perpanjangan khusus, atau penyesuaian sebelumnya). Sesuaikan Tarif Baru ditolak agar malam yang sudah lewat tidak dihitung ulang; gunakan Tetap Tarif Lama atau koreksi terkontrol.',409);
         }
     }
 
     $roomRule=resolveConfiguredTaxRule($pdo,$source,'room',$effectiveDate);
     if(($rateMode==='update'||$surchargeGross>0.0001) && (empty($roomRule['matched'])||!is_numeric($roomRule['rate']??null))){
-        throw new RuntimeException('Aturan Pajak kamar aktif tidak ditemukan untuk tanggal pindah kamar. Rule 0% juga harus dibuat eksplisit.');
+        throw new DomainException('Aturan Pajak kamar aktif tidak ditemukan untuk tanggal pindah kamar. Rule 0% juga harus dibuat eksplisit.',409);
     }
     $targetRate=($rateMode==='update'||$surchargeGross>0.0001)?max(0.0,(float)($roomRule['rate']??0)):0.0;
     $oldEffectiveRate=$oldRoomBase>0.0001?round(($oldRoomTax/$oldRoomBase)*100,6):$targetRate;
@@ -1031,7 +1031,7 @@ function tamasyaBuildRoomTransferFinancialPlan(
     // mempertahankan tax allocation receipt lama dan baru secara presisi. Fail
     // closed sampai folio per-night/rate-segment tersedia.
     if(($rateMode==='update'||$surchargeGross>0.0001) && $oldRoomBase>0.0001 && abs($oldEffectiveRate-$targetRate)>0.02){
-        throw new RuntimeException('Tarif PBJT kamar pada tanggal pindah berbeda dari snapshot booking lama. Gunakan Tetap Tarif Lama tanpa surcharge atau lakukan split/koreksi terkontrol; sistem menolak pencampuran rate pajak kamar dalam satu folio.');
+        throw new DomainException('Tarif PBJT kamar pada tanggal pindah berbeda dari snapshot booking lama. Gunakan Tetap Tarif Lama tanpa surcharge atau lakukan split/koreksi terkontrol; sistem menolak pencampuran rate pajak kamar dalam satu folio.',409);
     }
 
     $rateBaseDelta=0.0;$rateTaxDelta=0.0;$rateGrossDelta=0.0;
@@ -1056,13 +1056,13 @@ function tamasyaBuildRoomTransferFinancialPlan(
     $taxDelta=round($rateTaxDelta+$surchargeTax,2);
     $newTotal=round($oldTotal+$totalDelta,2);
     $newVat=round($oldVat+$taxDelta,2);
-    if($newTotal<0||$newVat<0||$newVat>$newTotal+0.01)throw new RuntimeException('Hasil penyesuaian tarif/pajak pindah kamar tidak valid.');
+    if($newTotal<0||$newVat<0||$newVat>$newTotal+0.01)throw new DomainException('Hasil penyesuaian tarif/pajak pindah kamar tidak valid.',409);
 
     $ledger=$bookingId!==''?bookingLedgerTotals($pdo,$bookingId):['net'=>0.0];
     $ledgerNet=max(0.0,round((float)($ledger['net']??0),2));
     if($newTotal+0.01<$ledgerNet){
         $excess=round($ledgerNet-$newTotal,2);
-        throw new RuntimeException('Tarif kamar baru membuat penerimaan booking melebihi tagihan baru sebesar Rp '.number_format($excess,0,',','.').'. Pilih Tetap Tarif Lama atau lakukan koreksi/refund terkontrol sebelum downgrade tarif.');
+        throw new DomainException('Tarif kamar baru membuat penerimaan booking melebihi tagihan baru sebesar Rp '.number_format($excess,0,',','.').'. Pilih Tetap Tarif Lama atau lakukan koreksi/refund terkontrol sebelum downgrade tarif.',409);
     }
 
     $newVatRate=$booking['vatRate']??null;
@@ -1148,7 +1148,7 @@ function tamasyaBookingReceiptComponents(PDO $pdo, array $booking, ?string $effe
             $componentTaxKind=strtolower(trim((string)($extra['taxKind']??'extra')));
             if(!in_array($componentTaxKind,['extra','extension'],true))$componentTaxKind='extra';
             $rule=resolveConfiguredTaxRule($pdo,$source,$componentTaxKind,$extraDate);
-            if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new RuntimeException('Rule PBJT komponen booking tidak ditemukan. Receipt dibatalkan.');
+            if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new DomainException('Rule PBJT komponen booking tidak ditemukan. Receipt dibatalkan.',409);
             $tax=calculateInclusiveTaxBreakdown($lineGross,(float)$rule['rate']);
             $taxRuleId=trim((string)($rule['ruleId']??''))?:null;
             $taxSource='live_rule';
@@ -1180,13 +1180,13 @@ function tamasyaBookingReceiptComponents(PDO $pdo, array $booking, ?string $effe
         ];
         $extrasGross=round($extrasGross+$lineGross,2);$extrasTax=round($extrasTax+(float)$tax['taxAmount'],2);
     }
-    if($extrasGross>$gross+1.0)throw new RuntimeException('Total extra melebihi total booking saat alokasi receipt.');
+    if($extrasGross>$gross+1.0)throw new DomainException('Total extra melebihi total booking saat alokasi receipt.',409);
     $roomGross=max(0.0,round($gross-$extrasGross,2));
     $bookingTax=max(0.0,round((float)($snapshot['taxAmount']??0),2));
     $roomTax=round($bookingTax-$extrasTax,2);
     $roomRule=resolveConfiguredTaxRule($pdo,$source,'room',$serviceDate);
     if($roomGross>0.0001 && ($roomTax<-0.01 || $roomTax>$roomGross+0.01)){
-        if(empty($roomRule['matched'])||!is_numeric($roomRule['rate']??null))throw new RuntimeException('Rule PBJT kamar tidak ditemukan. Receipt dibatalkan.');
+        if(empty($roomRule['matched'])||!is_numeric($roomRule['rate']??null))throw new DomainException('Rule PBJT kamar tidak ditemukan. Receipt dibatalkan.',409);
         $roomBreakdown=calculateInclusiveTaxBreakdown($roomGross,(float)$roomRule['rate']);
         $roomTax=(float)$roomBreakdown['taxAmount'];
     }
@@ -1240,7 +1240,7 @@ function tamasyaBuildReceiptAllocationSegments(array $components,array $paid,flo
         $segments[]=$c+['amount'=>round($take,2),'baseAmount'=>round($take-$segTax,2),'taxAmount'=>$segTax];
         $paid[$key]=$after;$remaining=round($remaining-$take,2);
     }
-    if($remaining>0.01)throw new RuntimeException('Nominal receipt melebihi komponen folio yang tersedia.');
+    if($remaining>0.01)throw new DomainException('Nominal receipt melebihi komponen folio yang tersedia.',409);
     return ['segments'=>$segments,'paid'=>$paid,'unallocated'=>max(0.0,$remaining)];
 }
 
@@ -1314,15 +1314,15 @@ function tamasyaAttachBookingReceiptRevenueAllocations(PDO $pdo,array $booking,s
     if(!$pdo->inTransaction())throw new RuntimeException('Alokasi receipt booking wajib berada dalam transaksi database.');
     $transactionId=trim($transactionId);$operationId=trim($operationId);$amount=max(0.0,round($amount,2));
     if($transactionId===''||$operationId===''||$amount<=0.0)return ['amount'=>0.0,'baseAmount'=>0.0,'taxAmount'=>0.0,'taxRate'=>null,'allocations'=>[]];
-    $bookingId=trim((string)($booking['id']??''));if($bookingId==='')throw new RuntimeException('Booking receipt tidak memiliki ID.');
+    $bookingId=trim((string)($booking['id']??''));if($bookingId==='')throw new DomainException('Booking receipt tidak memiliki ID.',409);
     $bundle=tamasyaBookingReceiptComponents($pdo,$booking,$effectiveDate);$components=$bundle['components'];
-    if(!$components)throw new RuntimeException('Komponen folio booking kosong. Receipt dibatalkan.');
+    if(!$components)throw new DomainException('Komponen folio booking kosong. Receipt dibatalkan.',409);
     $paid=tamasyaBookingComponentPaid($pdo,$booking,$bundle,$ledgerNetBefore,$transactionId);
     $outstanding=0.0;foreach($components as $c)$outstanding=round($outstanding+max(0.0,(float)$c['gross']-(float)($paid[$c['key']]??0)),2);
     if($amount>$outstanding+0.01){
         $openGross=round($amount-$outstanding,2);$serviceDate=(string)$bundle['serviceDate'];
         $rule=resolveConfiguredTaxRule($pdo,trim((string)($booking['bookingSource']??'Direct'))?:'Direct','room',$serviceDate);
-        if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new RuntimeException('Receipt melebihi komponen folio dan rule kamar tidak tersedia.');
+        if(empty($rule['matched'])||!is_numeric($rule['rate']??null))throw new DomainException('Receipt melebihi komponen folio dan rule kamar tidak tersedia.',409);
         $tax=calculateInclusiveTaxBreakdown($openGross,(float)$rule['rate']);$openKey='room:open';
         $roomRevenueCategory=tamasyaRequireSystemFinanceCategory($pdo,'room_rental','income');
         $components[]=['key'=>$openKey,'allocationType'=>'room','bookingExtraId'=>null,'gross'=>$openGross,'tax'=>$tax['taxAmount'],'rate'=>$tax['taxRate'],
@@ -1350,7 +1350,7 @@ function tamasyaAttachBookingReceiptRevenueAllocations(PDO $pdo,array $booking,s
             $seg['bookingExtraId']??null,$seg['description']??null,$actor['id']??null]);
         $baseTotal=round($baseTotal+(float)$seg['baseAmount'],2);$taxTotal=round($taxTotal+(float)$seg['taxAmount'],2);$rates[]=round($rate,4);if($ruleId!==null)$rules[]=$ruleId;$rows[]=$seg;
     }
-    if(!moneyMatches($baseTotal+$taxTotal,$amount,0.01))throw new RuntimeException('Alokasi komponen receipt tidak sama dengan nominal transaksi.');
+    if(!moneyMatches($baseTotal+$taxTotal,$amount,0.01))throw new DomainException('Alokasi komponen receipt tidak sama dengan nominal transaksi.',409);
     $uniqueRates=array_values(array_unique(array_map(static fn($v)=>number_format((float)$v,4,'.',''),$rates)));
     $aggregateRate=count($uniqueRates)===1?(float)$rates[0]:null;
     $uniqueRules=array_values(array_unique($rules));$aggregateRule=count($uniqueRules)===1?$uniqueRules[0]:null;
@@ -1503,7 +1503,7 @@ function tamasyaResolveTransactionTaxSnapshot(PDO $pdo, array $payload, float $a
 
     $rule=resolveConfiguredTaxRule($pdo,$source,$kind,$date);
     if(empty($rule['matched'])){
-        throw new RuntimeException(
+        throw new DomainException(
             'Transaksi live ditolak karena tidak ada Aturan Pajak aktif untuk sumber '.$source.
             ', jenis '.$kind.', tanggal '.$date.'. Aturan 0%/tidak kena pajak juga harus dibuat eksplisit.'
         );
@@ -1541,10 +1541,10 @@ function resolveBookingChargeTaxPolicy($booking, $tx, $amount, $pdoOverride = nu
             || (($tx['sourceEntity'] ?? '') === 'booking');
         $ruleKind = $isRoomFinancial ? 'room' : $txKind;
     }
-    if(!$taxDb instanceof PDO) throw new RuntimeException('Database aturan pajak booking tidak tersedia.');
+    if(!$taxDb instanceof PDO) throw new DomainException('Database aturan pajak booking tidak tersedia.',409);
     $rule = resolveConfiguredTaxRule($taxDb,$source,$ruleKind,$date);
     if(empty($rule['matched'])){
-        throw new RuntimeException('Tidak ada Aturan Pajak aktif untuk sumber '.$source.', jenis '.$ruleKind.', tanggal '.$date.'. Rule 0%/tidak kena pajak juga wajib eksplisit.');
+        throw new DomainException('Tidak ada Aturan Pajak aktif untuk sumber '.$source.', jenis '.$ruleKind.', tanggal '.$date.'. Rule 0%/tidak kena pajak juga wajib eksplisit.',409);
     }
     $breakdown=calculateInclusiveTaxBreakdown($amount,(float)$rule['rate']);
     return $breakdown+[
@@ -1575,7 +1575,7 @@ function resolveStandaloneTransactionTaxPolicy(PDO $pdo, array $tx, float $amoun
         }
     }
     $rule=resolveConfiguredTaxRule($pdo,$source,$kind,$date);
-    if(empty($rule['matched'])) throw new RuntimeException('Tidak ada Aturan Pajak aktif untuk transaksi '.$source.' / '.$kind.' pada '.$date.'.');
+    if(empty($rule['matched'])) throw new DomainException('Tidak ada Aturan Pajak aktif untuk transaksi '.$source.' / '.$kind.' pada '.$date.'.',409);
     $breakdown=calculateInclusiveTaxBreakdown($amount,(float)$rule['rate']);
     return $breakdown+[
         'taxSnapshotStatus'=>'confirmed','taxSource'=>'live_rule','taxRuleId'=>$rule['ruleId']??null,
@@ -1590,7 +1590,7 @@ function resolveRoomSaleTaxBreakdown($bookingSource, $paymentMethod, $bankAccoun
     $date = $effectiveDate && validIsoDate((string)$effectiveDate) ? (string)$effectiveDate : date('Y-m-d');
     if(!$pdo instanceof PDO) throw new RuntimeException('Database aturan pajak kamar tidak tersedia.');
     $rule=resolveConfiguredTaxRule($pdo,$source,'room',$date);
-    if(empty($rule['matched'])) throw new RuntimeException('Tidak ada Aturan Pajak kamar aktif untuk sumber '.$source.' pada '.$date.'.');
+    if(empty($rule['matched'])) throw new DomainException('Tidak ada Aturan Pajak kamar aktif untuk sumber '.$source.' pada '.$date.'.',409);
     $breakdown=calculateInclusiveTaxBreakdown($grossAmount,(float)$rule['rate']);
     return $breakdown+[
         'taxSnapshotStatus'=>'confirmed','taxSource'=>'live_rule','taxRuleId'=>$rule['ruleId']??null,
@@ -1624,7 +1624,7 @@ function tamasyaClaimCanonicalBookingReceipt(PDO $pdo, array $actor, string $ope
     $staffId=trim((string)($actor['id']??''));
     $channel=strtolower(trim($channel));
     if($operationId===''||strlen($operationId)>100)throw new InvalidArgumentException('Operation ID booking wajib dan maksimal 100 karakter.');
-    if($staffId==='')throw new RuntimeException('Actor booking tidak memiliki staff ID server.');
+    if($staffId==='')throw new DomainException('Actor booking tidak memiliki staff ID server.',409);
     if(!in_array($channel,['web','telegram','provider','offline-replay'],true))$channel='provider';
     $deviceId=substr($channel.':'.currentDeviceId(),0,190);
     $normalized=tamasyaOperationCanonicalize($payload,false);
@@ -1641,7 +1641,7 @@ function tamasyaClaimCanonicalBookingReceipt(PDO $pdo, array $actor, string $ope
         $select=$pdo->prepare("SELECT staff_id,device_id,entity_type,entity_id,action,payload_hash,status,result_json,created_at FROM sync_operations WHERE operation_id=? LIMIT 1 FOR UPDATE");
         $select->execute([$operationId]);
         $row=$select->fetch(PDO::FETCH_ASSOC);
-        if(!$row)throw new RuntimeException('Receipt booking tidak dapat dibaca setelah klaim.');
+        if(!$row)throw new DomainException('Receipt booking tidak dapat dibaca setelah klaim.',409);
         $matches=hash_equals((string)$row['staff_id'],$staffId)
             && hash_equals((string)($row['device_id']??''),$deviceId)
             && hash_equals((string)$row['entity_type'],$entityType)
@@ -1650,7 +1650,7 @@ function tamasyaClaimCanonicalBookingReceipt(PDO $pdo, array $actor, string $ope
             && hash_equals((string)($row['payload_hash']??''),$payloadHash);
         if(!$matches){
             if(!$joinTransaction)tamasyaFinancialCommit($pdo);
-            throw new RuntimeException('Operation ID booking sudah digunakan oleh actor, perangkat, atau payload berbeda.');
+            throw new DomainException('Operation ID booking sudah digunakan oleh actor, perangkat, atau payload berbeda.',409);
         }
         if($created){if(!$joinTransaction)tamasyaFinancialCommit($pdo);return ['state'=>'claimed','payloadHash'=>$payloadHash];}
         $status=strtolower((string)($row['status']??'processing'));
@@ -1669,10 +1669,10 @@ function tamasyaClaimCanonicalBookingReceipt(PDO $pdo, array $actor, string $ope
             $pdo->prepare("UPDATE sync_operations SET status='attention_required',result_json=?,processed_at=CURRENT_TIMESTAMP WHERE operation_id=? AND status='processing'")
                 ->execute([json_encode(['error'=>'Receipt booking lama belum mempunyai hasil terminal; rekonsiliasi manual wajib dilakukan.'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$operationId]);
             if(!$joinTransaction)tamasyaFinancialCommit($pdo);
-            throw new RuntimeException('Operation ID booking berada pada status tidak pasti dan wajib direkonsiliasi, bukan dieksekusi ulang.');
+            throw new DomainException('Operation ID booking berada pada status tidak pasti dan wajib direkonsiliasi, bukan dieksekusi ulang.',409);
         }
         if(!$joinTransaction)tamasyaFinancialCommit($pdo);
-        throw new RuntimeException('Operation ID booking yang sama masih sedang diproses.');
+        throw new DomainException('Operation ID booking yang sama masih sedang diproses.',409);
     }catch(Throwable $e){
         if(!$joinTransaction&&$pdo->inTransaction())$pdo->rollBack();
         throw $e;
@@ -1819,7 +1819,7 @@ $promoCodeInput=trim((string)($payload['promoCode'] ?? $payload['promotionCode']
         if($guestPhone!==''||$guestEmail!==''){
             $blacklistStmt=$pdo->prepare("SELECT id,name,phone,email FROM guest_profiles WHERE blacklisted=1 AND ((?<>'' AND phone=?) OR (?<>'' AND LOWER(email)=LOWER(?))) ORDER BY updated_at DESC LIMIT 1 FOR UPDATE");
             $blacklistStmt->execute([$guestPhone,$guestPhone,$guestEmail,$guestEmail]);$blacklistMatch=$blacklistStmt->fetch(PDO::FETCH_ASSOC)?:null;
-            if($blacklistMatch&&!hasCapability($actor,'approve_sensitive_actions',['admin','manager']))throw new RuntimeException('Tamu terdaftar pada blacklist. Booking harus ditinjau dan dilakukan oleh Admin/Manager.');
+            if($blacklistMatch&&!hasCapability($actor,'approve_sensitive_actions',['admin','manager']))throw new DomainException('Tamu terdaftar pada blacklist. Booking harus ditinjau dan dilakukan oleh Admin/Manager.',409);
             if($blacklistMatch){
                 $alertId='alert_blacklist_'.substr(hash('sha256',$bookingId.'|'.(string)$blacklistMatch['id']),0,48);
                 $pdo->prepare("INSERT INTO system_alerts(id,severity,source,title,message,created_at) VALUES (?,'warning','guest-blacklist','Override booking tamu blacklist',?,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE message=VALUES(message),acknowledged_at=NULL,created_at=CURRENT_TIMESTAMP")
@@ -1827,12 +1827,12 @@ $promoCodeInput=trim((string)($payload['promoCode'] ?? $payload['promotionCode']
             }
         }
         if($financialMovement && ($actor['role']??'')==='receptionist' && (int)($settings['require_open_shift_for_sale']??1)===1){
-            if(!getOpenShiftForStaff($pdo,(string)$actor['id'],false))throw new RuntimeException('Buka shift kas terlebih dahulu atau pastikan akun menjadi pendamping shift.');
+            if(!getOpenShiftForStaff($pdo,(string)$actor['id'],false))throw new DomainException('Buka shift kas terlebih dahulu atau pastikan akun menjadi pendamping shift.',409);
         }
         $roomStmt=$pdo->prepare("SELECT * FROM rooms WHERE number=? LIMIT 1 FOR UPDATE");
         $roomStmt->execute([$roomNumber]);
         $room=$roomStmt->fetch(PDO::FETCH_ASSOC);
-        if(!$room)throw new RuntimeException('Kamar tidak ditemukan di database server.');
+        if(!$room)throw new DomainException('Kamar tidak ditemukan di database server.',409);
         $checkinTime=substr((string)($settings['checkin_time']??'14:00:00'),0,8);
         $checkoutTime=substr((string)($settings['checkout_time']??'12:00:00'),0,8);
         $stayWindow=resolveHotelBookingStayWindow([
@@ -1860,11 +1860,11 @@ $promoCodeInput=trim((string)($payload['promoCode'] ?? $payload['promotionCode']
         }else{
             $reservationBlockers=tamasyaReservationInventoryBlockers(getRoomOperationalBlockers($pdo,$roomNumber,true));
             if($reservationBlockers){
-                throw new RuntimeException('Kamar belum dapat menerima reservasi baru. '.roomOperationalBlockerMessage($roomNumber,$reservationBlockers));
+                throw new DomainException('Kamar belum dapat menerima reservasi baru. '.roomOperationalBlockerMessage($roomNumber,$reservationBlockers),409);
             }
         }
         $roomType=(string)($room['type']??$roomType);
-        if($roomType==='')throw new RuntimeException('Tipe kamar server tidak tersedia.');
+        if($roomType==='')throw new DomainException('Tipe kamar server tidak tersedia.',409);
 
         // Tarif kontrak B2B. Bila staf memilih paket kontrak, server yang
         // berwenang atas nominal: total dihitung dari harga paket per tanggal,
@@ -1899,9 +1899,9 @@ $promoCodeInput=trim((string)($payload['promoCode'] ?? $payload['promotionCode']
         if($publicRequestId!==''){
             $publicStmt=$pdo->prepare("SELECT public_request_id,room_type_id,status,linked_booking_id,promo_code FROM public_reservation_requests WHERE public_request_id=? LIMIT 1 FOR UPDATE");
             $publicStmt->execute([$publicRequestId]);$publicRow=$publicStmt->fetch(PDO::FETCH_ASSOC);
-            if(!$publicRow)throw new RuntimeException('Permintaan reservasi website tidak ditemukan.');
-            if((string)($publicRow['status']??'')==='rejected')throw new RuntimeException('Permintaan reservasi website sudah ditolak.');
-            if((string)($publicRow['status']??'')==='converted'||!empty($publicRow['linked_booking_id']))throw new RuntimeException('Permintaan reservasi website sudah dikonversi.');
+            if(!$publicRow)throw new DomainException('Permintaan reservasi website tidak ditemukan.',409);
+            if((string)($publicRow['status']??'')==='rejected')throw new DomainException('Permintaan reservasi website sudah ditolak.',409);
+            if((string)($publicRow['status']??'')==='converted'||!empty($publicRow['linked_booking_id']))throw new DomainException('Permintaan reservasi website sudah dikonversi.',409);
             $requestedTypeId=(string)($publicRow['room_type_id']??'');
             $selectedSlug=strtolower(trim((string)preg_replace('/[^a-z0-9]+/i','-',$roomType),'-'));
             $matches=false;
@@ -1910,7 +1910,7 @@ $promoCodeInput=trim((string)($payload['promoCode'] ?? $payload['promotionCode']
                 $typeStmt=$pdo->prepare("SELECT name FROM public_room_types WHERE id=? LIMIT 1");$typeStmt->execute([$requestedTypeId]);
                 $name=trim((string)$typeStmt->fetchColumn());$matches=$name!==''&&strcasecmp($name,$roomType)===0;
             }
-            if(!$matches)throw new RuntimeException('Kamar tidak sesuai tipe pada permintaan website.');
+            if(!$matches)throw new DomainException('Kamar tidak sesuai tipe pada permintaan website.',409);
             $bookingSource='Website';
             if($promoCodeInput==='' && !empty($publicRow['promo_code'])){
                 $promoCodeInput=trim((string)$publicRow['promo_code']);
@@ -1996,12 +1996,12 @@ $promoAppliedAmount = $totalAmount;
         if($channel==='web' && array_key_exists('vatRate',$payload) && is_numeric($payload['vatRate'])){
             $clientVatRate=(float)$payload['vatRate'];
             if(abs($clientVatRate-$vatRate)>0.0001){
-                throw new RuntimeException('Aturan PBJT pada browser tidak sinkron dengan server. Muat ulang data sebelum membuat reservasi/check-in; transaksi tidak disimpan.');
+                throw new DomainException('Aturan PBJT pada browser tidak sinkron dengan server. Muat ulang data sebelum membuat reservasi/check-in; transaksi tidak disimpan.',409);
             }
             if(array_key_exists('vatAmount',$payload) && is_numeric($payload['vatAmount'])){
                 $clientVatAmount=round((float)$payload['vatAmount'],2);
                 if(abs($clientVatAmount-$vatAmount)>1.0){
-                    throw new RuntimeException('Nominal PBJT pada browser tidak sinkron dengan server. Muat ulang data sebelum membuat reservasi/check-in; transaksi tidak disimpan.');
+                    throw new DomainException('Nominal PBJT pada browser tidak sinkron dengan server. Muat ulang data sebelum membuat reservasi/check-in; transaksi tidak disimpan.',409);
                 }
             }
         }
@@ -2070,7 +2070,7 @@ $promoAppliedAmount = $totalAmount;
                 'splitTransferBankAccountId'=>$tx['splitTransferBankAccountId']??null,
             ],$actor,'booking',['lockCatalog'=>true,'source'=>$source]);
             $bookingReceiptStmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? LIMIT 1 FOR UPDATE");$bookingReceiptStmt->execute([$bookingId]);$bookingReceipt=$bookingReceiptStmt->fetch(PDO::FETCH_ASSOC);
-            if(!$bookingReceipt)throw new RuntimeException('Booking tidak ditemukan saat alokasi receipt.');
+            if(!$bookingReceipt)throw new DomainException('Booking tidak ditemukan saat alokasi receipt.',409);
             tamasyaAttachBookingReceiptRevenueAllocations($pdo,$bookingReceipt,(string)$tx['id'],(float)$tx['amount'],(float)$ledgerBeforeReceipt['net'],(string)$tx['operationId'],$actor,$source,(string)$tx['date']);
             $txIds[]=$tx['id'];
         };
@@ -2135,7 +2135,7 @@ $promoAppliedAmount = $totalAmount;
         if($publicRequestId!==''){
             $convert=$pdo->prepare("UPDATE public_reservation_requests SET status='converted',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,linked_booking_id=?,rejection_reason=NULL,updated_at=CURRENT_TIMESTAMP WHERE public_request_id=? AND status IN ('pending_review','reviewing') AND linked_booking_id IS NULL");
             $convert->execute([(string)($actor['id']??''),$bookingId,$publicRequestId]);
-            if($convert->rowCount()!==1)throw new RuntimeException('Status permintaan reservasi berubah saat booking diproses.');
+            if($convert->rowCount()!==1)throw new DomainException('Status permintaan reservasi berubah saat booking diproses.',409);
             writeRequiredEnterpriseAudit($pdo,$actor,'Konversi reservasi website ke booking','public_reservation_request',$publicRequestId,$publicRow,['status'=>'converted','linkedBookingId'=>$bookingId,'roomNumber'=>$roomNumber,'roomType'=>$roomType],$source);
         }
         $identityFingerprint=hash('sha256',strtolower($guestName).'|'.strtolower($guestEmail).'|'.$guestPhone);
@@ -2175,9 +2175,9 @@ function applyCanonicalTelegramBookingChargeWorkflow($pdo,$actor,array $payload,
     // manage_stay_access (owner read-only tetap ditolak). Daftar role keras lama
     // memblokir peran non-baseline yang dicentang pada commit biaya canonical.
     if(function_exists('hasCapability')){
-        if(!hasCapability($actor,'manage_stay_access',['admin','manager','receptionist']))throw new RuntimeException('Peran akun tidak berhak menambah biaya booking.');
+        if(!hasCapability($actor,'manage_stay_access',['admin','manager','receptionist']))throw new DomainException('Peran akun tidak berhak menambah biaya booking.',409);
     }
-    elseif(!in_array(strtolower((string)($actor['role']??'')),['admin','manager','receptionist'],true))throw new RuntimeException('Peran akun tidak berhak menambah biaya booking.');
+    elseif(!in_array(strtolower((string)($actor['role']??'')),['admin','manager','receptionist'],true))throw new DomainException('Peran akun tidak berhak menambah biaya booking.',409);
     tamasyaRequirePropertyReadyForLiveMutation($pdo,'biaya/perpanjangan booking via Telegram');
     $bookingId=trim((string)($payload['bookingId']??''));
     $roomNumber=trim((string)($payload['roomNumber']??''));
@@ -2201,18 +2201,18 @@ function applyCanonicalTelegramBookingChargeWorkflow($pdo,$actor,array $payload,
         $bookingStmt=$pdo->prepare("SELECT * FROM bookings WHERE id=? AND roomNumber=? AND status='active' LIMIT 1 FOR UPDATE");
         $bookingStmt->execute([$bookingId,$roomNumber]);
         $booking=$bookingStmt->fetch(PDO::FETCH_ASSOC);
-        if(!$booking)throw new RuntimeException('Booking aktif tidak ditemukan.');
+        if(!$booking)throw new DomainException('Booking aktif tidak ditemukan.',409);
         $roomStmt=$pdo->prepare("SELECT * FROM rooms WHERE number=? LIMIT 1 FOR UPDATE");
         $roomStmt->execute([$roomNumber]);
         $chargeRoom=$roomStmt->fetch(PDO::FETCH_ASSOC);
-        if(!$chargeRoom)throw new RuntimeException('Kamar booking tidak ditemukan.');
-        if(isset($payload['expectedCheckOut']) && ((string)$booking['checkOut']!==(string)$payload['expectedCheckOut'] || abs((float)$booking['totalAmount']-(float)$payload['expectedTotalAmount'])>0.01))throw new RuntimeException('Booking berubah sejak konfirmasi. Mulai kembali perpanjangan/layanan.');
-        if(isset($payload['expectedBookingVersion'])&&(int)($booking['version']??0)!==(int)$payload['expectedBookingVersion'])throw new RuntimeException('Booking berubah sejak konfirmasi. Buka ulang perpanjangan.');
+        if(!$chargeRoom)throw new DomainException('Kamar booking tidak ditemukan.',409);
+        if(isset($payload['expectedCheckOut']) && ((string)$booking['checkOut']!==(string)$payload['expectedCheckOut'] || abs((float)$booking['totalAmount']-(float)$payload['expectedTotalAmount'])>0.01))throw new DomainException('Booking berubah sejak konfirmasi. Mulai kembali perpanjangan/layanan.',409);
+        if(isset($payload['expectedBookingVersion'])&&(int)($booking['version']??0)!==(int)$payload['expectedBookingVersion'])throw new DomainException('Booking berubah sejak konfirmasi. Buka ulang perpanjangan.',409);
         if(isset($payload['quotedBaseAmount'])){
             $base=$action==='extension'?round((float)$chargeRoom['price']*(int)$payload['nights'],2):round((float)$payload['unitPrice']*(int)$payload['qty'],2);
             $quoteRate=resolveConfiguredTaxRate($pdo,(string)($booking['bookingSource']??'Direct'),$action,null,date('Y-m-d'));
             if($action==='extension'&&isset($payload['quotedMasterBase'])){
-                if(abs($base-(float)$payload['quotedMasterBase'])>0.01||abs($quoteRate-(float)$payload['quotedTaxRate'])>0.0001)throw new RuntimeException('Tarif/pajak berubah. Buka kembali perpanjangan.');
+                if(abs($base-(float)$payload['quotedMasterBase'])>0.01||abs($quoteRate-(float)$payload['quotedTaxRate'])>0.0001)throw new DomainException('Tarif/pajak berubah. Buka kembali perpanjangan.',409);
                 if(($payload['priceMode']??'master')==='negotiated'){
                     if(tamasyaStringLength(trim((string)($payload['negotiationReason']??'')))<5)throw new InvalidArgumentException('Alasan harga nego wajib minimal 5 karakter.');
                     $base=round((float)$payload['quotedBaseAmount'],2);
@@ -2228,10 +2228,10 @@ function applyCanonicalTelegramBookingChargeWorkflow($pdo,$actor,array $payload,
             }
             if(($payload['priceMode']??'master')==='negotiated'){
                 $inclusive=calculateInclusiveTaxBreakdown($amount,$quoteRate);
-                if(abs($inclusive['baseAmount']-$base)>0.01)throw new RuntimeException('Harga nego dan PBJT tidak sesuai quote.');
+                if(abs($inclusive['baseAmount']-$base)>0.01)throw new DomainException('Harga nego dan PBJT tidak sesuai quote.',409);
                 $quotedGross=$amount;
             }
-            if(abs($base-(float)$payload['quotedBaseAmount'])>0.01 || abs($amount-$quotedGross)>0.01)throw new RuntimeException('Tarif atau pajak berubah sejak konfirmasi. Mulai kembali agar nominalnya sesuai.');
+            if(abs($base-(float)$payload['quotedBaseAmount'])>0.01 || abs($amount-$quotedGross)>0.01)throw new DomainException('Tarif atau pajak berubah sejak konfirmasi. Mulai kembali agar nominalnya sesuai.',409);
         }
         if($paymentStatus==='paid'){
             $chargeBankAccountId=tamasyaResolvePaymentAccount($pdo,$chargePaymentMethod,$chargeBankAccountId,[
